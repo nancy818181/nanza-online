@@ -1,6 +1,7 @@
 """2.9.100: release discipline and code health, checked on every push (Linux and Windows)."""
 import re
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import release_check
@@ -33,6 +34,39 @@ class ReleaseCheckTest(unittest.TestCase):
 
 
 class InstallerStartupEvidenceTest(unittest.TestCase):
+    def _legacy_snapshot(self, folder):
+        import sqlite3
+        with closing(sqlite3.connect(Path(folder) / 'legacy.db')) as db, db:
+            db.executescript("CREATE TABLE invoices(id INTEGER PRIMARY KEY,total TEXT); INSERT INTO invoices VALUES(1,'111');"
+                             "CREATE TABLE app_settings(key TEXT,value TEXT);")
+        from tools.check_installer_acceptance import snapshot
+        return snapshot(Path(folder))
+
+    def test_additive_columns_are_recorded_without_ignoring_changed_original_amounts(self):
+        import sqlite3
+        import tempfile
+        from tools.check_installer_acceptance import snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            before = self._legacy_snapshot(folder)
+            with closing(sqlite3.connect(Path(folder) / 'legacy.db')) as db, db:
+                db.execute("ALTER TABLE invoices ADD COLUMN org TEXT DEFAULT 'Yes'")
+            self.assertIn('org', snapshot(Path(folder))['legacy.db']['invoices']['columns'])
+            self.assertEqual(snapshot(Path(folder), baseline=before), before)
+            with closing(sqlite3.connect(Path(folder) / 'legacy.db')) as db, db:
+                db.execute("UPDATE invoices SET total='112' WHERE id=1")
+            self.assertNotEqual(snapshot(Path(folder), baseline=before), before)
+
+    def test_removed_original_column_is_a_failed_upgrade(self):
+        import sqlite3
+        import tempfile
+        from tools.check_installer_acceptance import snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            before = self._legacy_snapshot(folder)
+            with closing(sqlite3.connect(Path(folder) / 'legacy.db')) as db, db:
+                db.execute('ALTER TABLE invoices RENAME COLUMN total TO changed_total')
+            with self.assertRaisesRegex(ValueError, 'removed original columns'):
+                snapshot(Path(folder), baseline=before)
+
     def test_previous_launch_marker_cannot_satisfy_upgrade_startup(self):
         import os
         import tempfile

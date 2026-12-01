@@ -5,6 +5,7 @@ Installation is refused outside CI to protect an owner's installed application.
 """
 from __future__ import annotations
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -30,20 +31,28 @@ def prepare_window_marker(data):
     return marker
 
 
-def snapshot(folder):
+def snapshot(folder, baseline=None):
     files = {}
     for path in sorted(folder.rglob('*.db')):
         if 'backup' in str(path.relative_to(folder)).lower():
             continue
-        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            name = str(path.relative_to(folder))
             state = {'integrity': db.execute('PRAGMA integrity_check').fetchone()[0]}
             for table in ('invoices', 'invoice_items', 'payments', 'payment_allocations',
                           'journal_entries', 'journal_lines', 'parties', 'users', 'audit_log'):
                 if table not in tables:
                     continue
-                rows = db.execute(f'SELECT * FROM {table} ORDER BY id').fetchall()
-                state[table] = {'count': len(rows), 'sha256': hashlib.sha256(
+                columns = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
+                original = (baseline or {}).get(name, {}).get(table, {}).get('columns')
+                if original:
+                    if not set(original).issubset(columns):
+                        raise ValueError(f'Upgrade removed original columns: {name}/{table}')
+                    columns = original
+                selected = ','.join('"' + col.replace('"', '""') + '"' for col in columns)
+                rows = db.execute(f'SELECT {selected} FROM {table} ORDER BY id').fetchall()
+                state[table] = {'count': len(rows), 'columns': columns, 'sha256': hashlib.sha256(
                     json.dumps(rows, default=str, ensure_ascii=False).encode()).hexdigest()}
             state['books_lock'] = db.execute("SELECT value FROM app_settings WHERE key='books_locked_until'").fetchone()
             files[str(path.relative_to(folder))] = state
@@ -64,17 +73,23 @@ def seed(source, data):
     manager = CompanyManager(db.path)
     company = manager.create_company({'name': 'SYNTHETIC INSTALLER ACCEPTANCE', 'year': 2026}, db)
     ledger = Database(Path(company['years'][0]['database']))
+    with ledger.connect() as connection:
+        branch = connection.execute("SELECT id FROM branches WHERE name='Head Office'").fetchone()[0]
     ledger.save_journal_voucher({'entry_number': 'INSTALL-OPEN', 'entry_date': '01-01-2026',
-        'currency': 'USD', 'voucher_type': '04'}, [{'account_code': '531', 'debit': '1000'},
+        'currency': 'USD', 'voucher_type': '04', 'branch_id': branch}, [{'account_code': '531', 'debit': '1000'},
         {'account_code': '101', 'credit': '1000'}], 1)
     invoice = ledger.create_manual_invoice({'invoice_number': 'INSTALL-S-1',
         'invoice_date': '15-01-2026', 'party_name': 'SYNTHETIC INSTALLER BUYER',
-        'kind': 'sale', 'currency': 'USD'}, [{'description': 'Upgrade reference',
+        'kind': 'sale', 'currency': 'USD', 'branch_id': branch}, [{'description': 'Upgrade reference',
         'quantity': '1', 'unit_price': '100', 'vat_rate': '11'}], 1)
     party = next(p for p in ledger.list_parties() if p['name'] == 'SYNTHETIC INSTALLER BUYER')
     ledger.add_payment({'payment_number': 'INSTALL-R-1', 'payment_date': '20-01-2026',
         'kind': 'customer_receipt', 'party_id': party['id'], 'currency': 'USD', 'amount': '50',
-        'cash_account': '531', 'allocations': [{'invoice_id': invoice, 'amount': '50'}]}, 1)
+        'cash_account': '531', 'branch_id': branch, 'allocations': [{'invoice_id': invoice, 'amount': '50'}]}, 1)
+    # The supported old receipt API leaves its journal branch empty. Let that
+    # version's own normal initialization finalize the fixture before locking;
+    # the upgrade check must not silently exempt changed original fields.
+    ledger.initialize('Synthetic-installer-only-2026!')
     ledger.set_books_lock('31-01-2026', 1)
     ledger.backup()
     ledger.release()
@@ -160,9 +175,15 @@ def main():
             (output / 'before-upgrade.json').write_text(json.dumps(before, indent=2))
             install_package(args.installer, 'upgrade previous package to candidate')
             boot(data, 'upgraded installed package')
-            after = snapshot(data)
-            (output / 'after-upgrade.json').write_text(json.dumps(after, indent=2))
-            check('upgrade preserved documents journals allocations users audit and lock', before == after)
+            full_after = snapshot(data)
+            after = snapshot(data, baseline=before)
+            (output / 'after-upgrade.json').write_text(json.dumps(full_after, indent=2))
+            (output / 'after-upgrade-original-columns.json').write_text(json.dumps(after, indent=2))
+            result['added_columns'] = [
+                {'database': name, 'table': table, 'columns': sorted(set(value.get('columns', [])) - set(before.get(name, {}).get(table, {}).get('columns', [])))}
+                for name, state in full_after.items() for table, value in state.items()
+                if isinstance(value, dict) and set(value.get('columns', [])) - set(before.get(name, {}).get(table, {}).get('columns', []))]
+            check('upgrade preserved every original document journal allocation user audit and lock field', before == after)
         result['scope'] = 'Actual Inno installation and packaged startup/migration; seeded reference documents made through source services, not installed GUI.'
     finally:
         (output / 'installer-acceptance.json').write_text(json.dumps(result, indent=2, default=str))

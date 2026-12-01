@@ -57,3 +57,10 @@ remain separate acceptance evidence; build success alone does not certify them.
 Each packaged launch requires a fresh window marker. The stopped previous
 version's marker cannot satisfy the upgraded package's startup check; cleanup
 is restricted to the disposable runner directory and regression-tested.
+Upgrade comparisons preserve and hash every original named column, including
+amounts, while recording additive columns separately. Removed columns or changed
+original values fail the check. The fixture selects Head Office and completes
+that version's own normal initialization before its baseline/lock. Existing
+startup normalization of older null
+branch IDs remains an inherited behavior, not a claim of byte-identical metadata
+for all legacy files.
