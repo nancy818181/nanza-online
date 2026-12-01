@@ -206,6 +206,84 @@ class CompanyManager:
         if not selected: raise KeyError("Fiscal year not found")
         return selected.get("status","open")
 
+    def save_account_across_years(self, company_id, year, item, user_id):
+        """Create one account throughout this company's years, without touching books.
+
+        One attached-database transaction rolls back ordinary write failures.
+        Explicit duplicate numbers are rejected with their existing fiscal year.
+        Parent codes are mapped to each file's own IDs; existing rows are never
+        renamed or overwritten. New fiscal years already copy the current chart.
+        """
+        company = self._company(company_id)
+        years = company.get("years", [])
+        selected = next((f for f in years if int(f["year"]) == int(year)), None)
+        if not selected: raise KeyError("Fiscal year not found")
+        paths = {}
+        for fiscal in years:
+            path = self._database_path(fiscal["database"]).resolve()
+            if not path.is_file(): raise ValueError(f"Fiscal year {fiscal['year']} is unavailable; no account was saved")
+            paths.setdefault(path, []).append(int(fiscal["year"]))
+        current_path = self._database_path(selected["database"]).resolve()
+        coordinator = Database(current_path)
+        aliases = {current_path: "main"}
+        try:
+            with coordinator.connect() as connection:
+                limit = connection.getlimit(sqlite3.SQLITE_LIMIT_ATTACHED)
+                if len(paths) - 1 > limit:
+                    raise ValueError(f"This company exceeds the {limit + 1}-file atomic account-sharing limit; no account was saved")
+                for index, path in enumerate(p for p in paths if p != current_path):
+                    alias = f"account_year_{index}"
+                    connection.execute(f"ATTACH DATABASE ? AS {alias}", (str(path),))
+                    aliases[path] = alias
+                connection.execute("BEGIN IMMEDIATE")
+                payload = dict(item)
+                code = str(payload.get("code") or "").strip()
+                parent = str(payload.get("parent_code") or "").strip()
+                if len(code) == 4 and code.isdigit(): parent = parent or code; code = ""
+                if not code:
+                    prefix = ''.join(ch for ch in parent if ch.isdigit())
+                    numbers = []
+                    for alias in aliases.values():
+                        numbers += [int(r[0]) for r in connection.execute(
+                            f"SELECT code FROM {alias}.accounts WHERE length(code)=9 AND code LIKE ?", (prefix + '%',))
+                            if str(r[0]).isdigit()]
+                    code = str(max(numbers, default=int(prefix.ljust(9, '0')) if prefix else 100000000) + 1).zfill(9)
+                for path, alias in aliases.items():
+                    existing = connection.execute(f"SELECT name_en FROM {alias}.accounts WHERE code=?", (code,)).fetchone()
+                    if existing:
+                        fiscal = ', '.join(map(str, sorted(paths[path])))
+                        raise ValueError(f"Account {code} already exists in fiscal year {fiscal}: {existing['name_en']}. Duplicate creation is not allowed; use the existing account.")
+                payload.update(code=code, parent_code=parent)
+                account = coordinator.save_account(payload, user_id)
+                source_user = connection.execute('SELECT username FROM main.users WHERE id=?', (user_id,)).fetchone()
+                def copy_code(alias, wanted, visiting=None):
+                    found = connection.execute(f'SELECT id FROM {alias}.accounts WHERE code=?', (wanted,)).fetchone()
+                    if found: return found[0]
+                    visiting = set(visiting or ())
+                    if wanted in visiting: raise ValueError('Circular account parents; no account was saved')
+                    visiting.add(wanted)
+                    source = connection.execute('SELECT * FROM main.accounts WHERE code=?', (wanted,)).fetchone()
+                    if not source: raise ValueError(f'Parent account {wanted} was not found')
+                    parent_id = None
+                    if source['parent_id']:
+                        source_parent = connection.execute('SELECT code FROM main.accounts WHERE id=?', (source['parent_id'],)).fetchone()
+                        if not source_parent: raise ValueError('Parent account was not found')
+                        parent_id = copy_code(alias, source_parent[0], visiting)
+                    values = {key: source[key] for key in ('code', 'name_en', 'name_ar', 'name_fr', 'type') if key in source.keys()}
+                    values['parent_id'] = parent_id
+                    return connection.execute(f"INSERT INTO {alias}.accounts({','.join(values)}) VALUES({','.join('?' for _ in values)})", tuple(values.values())).lastrowid
+                for path, alias in aliases.items():
+                    if alias == 'main': continue
+                    copy_code(alias, code)
+                    actor = user_id if connection.execute(f'SELECT 1 FROM {alias}.users WHERE id=?', (user_id,)).fetchone() else None
+                    connection.execute(f'INSERT INTO {alias}.audit_log(user_id,action,entity,details,created_at) VALUES(?,?,?,?,?)',
+                        (actor, 'share-account', 'account', json.dumps({'code': code, 'source_year': int(year),
+                         'company_id': company_id, 'created_by_user_id': user_id,
+                         'created_by': source_user[0] if source_user else None}), utcnow()))
+                return {**account, 'shared_years': sorted(int(f['year']) for f in years)}
+        finally:
+            coordinator.release()
+
     def create_company(self,item,master_db):
         name=str(item.get("name") or "").strip(); year=int(item.get("year") or datetime.now().year)
         if not name or year<2000 or year>2100: raise ValueError("Enter a valid company name and fiscal year")

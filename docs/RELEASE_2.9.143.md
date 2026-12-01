@@ -20,6 +20,15 @@ version distinguishes these fixes from development packages already labelled142.
 - Preserves the owner's published purchase/discount and payment-approval changes
   from2141c9d/2741c12. The merged callbacks are retested through the real Tk/HTTP
   purchase/editor workflow.
+- A manually created chart account is shared with the same company's existing
+  fiscal years. Automatic numbering considers every year. An explicit number
+  already present in another year is refused with the year and account name;
+  existing names are not overwritten. Parent IDs are mapped by code, other
+  companies stay isolated, and a failed target write rolls back the operation.
+  This uses existing tables. SQLite's attached-file limit is checked before
+  writing; unusually large year archives receive an explicit refusal. Ordinary
+  rollback is tested; power-loss atomicity across multiple WAL files is not
+  claimed. Existing account renames and bulk imports retain their own workflows.
 
 Focused checks:
 `python -m unittest tests.test_account_print_layout tests.test_uploaded_invoice_editor tests.test_fx_book_cents -v`

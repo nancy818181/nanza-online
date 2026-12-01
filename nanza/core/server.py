@@ -1388,7 +1388,14 @@ class ApiHandler(BaseHTTPRequestHandler):
             try: return self._json(200,chart_templates.import_accounts(self.db,body.get("items") or [],user["id"]))
             except ValueError as exc: return self._json(400,{"error":str(exc)})
         if path == "/api/accounts":
-            try: account=self.db.save_account(body,user["id"])
+            try:
+                companies=self.company_manager.list_companies(True)
+                company_id=self.headers.get('X-Company-ID') or (companies[0]['id'] if companies else None)
+                if company_id:
+                    company=self.company_manager._company(company_id)
+                    year=self.headers.get('X-Fiscal-Year') or max(int(f['year']) for f in company['years'])
+                    account=self.company_manager.save_account_across_years(company_id,year,body,user['id'])
+                else: account=self.db.save_account(body,user["id"])
             except Exception as exc: return self._json(400,{"error":str(exc)})
             return self._json(201,{"saved":True,"account":account})
         if path == "/api/users":
