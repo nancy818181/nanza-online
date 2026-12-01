@@ -605,5 +605,21 @@ class ProgramWindowFixesTest(unittest.TestCase):
                                              f"{title}: label clipped: {widget.cget('text')!r}")
 
 
+class FirstVisitScrollTest(unittest.TestCase):
+    def test_first_visit_does_not_schedule_a_reset_after_user_input(self):
+        from types import SimpleNamespace
+        from desktop import SaberApp
+        page = object()
+        app = SimpleNamespace(main_tab_pages=[page], main_notebook=mock.Mock(),
+            main_tab_container=lambda value: value, _ensure_main_tab=mock.Mock(),
+            highlight_main_tab=mock.Mock(), _scroll_to_top=mock.Mock(), after=mock.Mock())
+        SaberApp.select_main_tab(app, page)
+        app._scroll_to_top.assert_called_once_with(page)
+        app.after.assert_not_called()
+        # Returning to a previously opened page must retain the user's position.
+        SaberApp.select_main_tab(app, page)
+        app._scroll_to_top.assert_called_once_with(page)
+
+
 if __name__ == "__main__":
     unittest.main()

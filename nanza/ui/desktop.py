@@ -1025,7 +1025,10 @@ class SaberApp(WorkbenchMixin, SetupWizardMixin, RenumberMixin, ReportsExtrasMix
         self.main_notebook.select(page); self.highlight_main_tab()
         seen=self.__dict__.setdefault("_pages_opened",set())
         if str(page) not in seen:  # 2.9.101: a screen opens at its top (not half scrolled under the title)
-            seen.add(str(page)); self.after(200,lambda: self._scroll_to_top(page))
+            seen.add(str(page))
+            # Reset before returning control to the accountant. A delayed reset
+            # can undo a wheel/keyboard scroll made just after opening the page.
+            self._scroll_to_top(page)
 
     def _scroll_to_top(self,widget):
         try:

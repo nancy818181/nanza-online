@@ -88,6 +88,49 @@ class CashSettlementTest(unittest.TestCase):
                 WHERE a.code='411100001'""").fetchone()[0]
         self.assertEqual(round(balance, 2), 0.0)
 
+    def _classification_update(self, invoice_id):
+        row = self.db.get_invoice(invoice_id)
+        return {**row, "kind": "purchases", "expense_account": "621200002",
+                "expense_no_vat_account": "621200001", "deductible_subtotal": "80",
+                "non_deductible_subtotal": "20", "cash_account": row.get("payment_account") or "531"}
+
+    def test_classification_edit_does_not_backfill_a_legacy_missing_payment(self):
+        invoice_id = self.invoice("LEGACY-RECLASS", kind="purchases")
+        with self.db.connect() as db:
+            db.execute("DELETE FROM journal_entries WHERE source_type='invoice_payment' AND source_id=?", (invoice_id,))
+            before = db.execute('SELECT COUNT(*) FROM journal_entries').fetchone()[0]
+        self.db.update_invoice(invoice_id, self._classification_update(invoice_id), self.user)
+        self.assertEqual(self.entry(invoice_id)[0], [])
+        with self.db.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM journal_entries').fetchone()[0], before)
+        saved = self.db.get_invoice(invoice_id)
+        self.assertEqual(Decimal(saved['total']), Decimal('111'))
+        self.assertEqual(Decimal(saved['vat']), Decimal('11'))
+        self.assertEqual(Decimal(saved['amount_paid']), Decimal('111'))
+        with self.db.connect() as db:
+            import json
+            audit = db.execute("SELECT details FROM audit_log WHERE action='change' AND entity='invoice' AND entity_id=? ORDER BY id DESC LIMIT 1",
+                               (invoice_id,)).fetchone()
+            changes = json.loads(audit['details'])['changes']
+        self.assertEqual(Decimal(changes['deductible_subtotal']['before']), Decimal('100'))
+        self.assertEqual(Decimal(changes['deductible_subtotal']['after']), Decimal('80'))
+        self.assertEqual(Decimal(changes['non_deductible_subtotal']['after']), Decimal('20'))
+        self.assertEqual(changes['expense_no_vat_account']['after'], '621200001')
+        # Missing historical settlements still require the explicit review action.
+        self.assertEqual(self.db.create_missing_invoice_payments(self.user)['created'], ['LEGACY-RECLASS'])
+
+    def test_classification_edit_preserves_existing_payment_rows_and_book_values(self):
+        invoice_id = self.invoice("SETTLED-RECLASS", kind="purchases", method="Bank Transfer", cash_account="5122")
+        def payment_snapshot():
+            with self.db.connect() as db:
+                entry = dict(db.execute("SELECT * FROM journal_entries WHERE source_type='invoice_payment' AND source_id=?", (invoice_id,)).fetchone())
+                lines = [dict(r) for r in db.execute('SELECT * FROM journal_lines WHERE entry_id=? ORDER BY id', (entry['id'],))]
+                return entry, lines
+        before = payment_snapshot()
+        self.db.update_invoice(invoice_id, self._classification_update(invoice_id), self.user)
+        self.assertEqual(payment_snapshot(), before)
+        self.assertEqual(self.db.unbalanced_entries(), [])
+
 
 class AccountEditTest(unittest.TestCase):
     def test_names_and_type_saved_and_checked(self):

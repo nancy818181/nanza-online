@@ -976,7 +976,8 @@ class PurchasesMixin:
                    "expense_account": asset_account or "601100000", "vat_account": v["vat_account"].get().split(" - ", 1)[0].strip() or "442660000",
                    "department": self.dimension_code(f["department"].get()), "project": self.dimension_code(f["project"].get()),
                    "vat_use": PURCHASE_USES.get(f["use"].get(), "mixed"), "vat_treatment": "reverse_charge" if f["reverse"].get() else "standard",
-                   "invoice_discount_percent": f["discount_percent"].get() if f.get("discount_mode", "percent") == "percent" else "0", "invoice_discount_amount": str(discount), "gross_before_discount": str(taxable+exempt)}
+                   "invoice_discount_percent": f["discount_percent"].get() if f.get("discount_mode", "percent") == "percent" else "0",
+                   "invoice_discount_amount": str(discount), "gross_before_discount": str(taxable+exempt)}
         if party and party.get("account_number"): invoice["supplier_account"] = party["account_number"]
         if v["type"].get() == "Assets": invoice["expense_no_vat_account"] = asset_account
         doc = f["doc"].get() if "doc" in f else "Invoice"

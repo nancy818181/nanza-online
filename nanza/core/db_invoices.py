@@ -616,7 +616,9 @@ class InvoicesStore(InvoiceReturnsStore, InvoiceAttachmentsStore, InvoiceNumbers
             approved.append(row["invoice_number"])
         return {"approved": approved, "skipped": skipped}
 
-    SNAPSHOT_FIELDS = ("org","invoice_number", "invoice_date", "party_id", "currency", "subtotal", "vat", "total", "status", "expense_account", "vat_account", "supplier_account", "due_date", "amount_paid")
+    SNAPSHOT_FIELDS = ("org", "invoice_number", "invoice_date", "party_id", "currency", "subtotal",
+        "deductible_subtotal", "non_deductible_subtotal", "vat", "total", "status", "expense_account",
+        "expense_no_vat_account", "vat_account", "supplier_account", "due_date", "amount_paid")
 
     def _invoice_snapshot(self, invoice_id):
         with self.connect() as db:
@@ -763,7 +765,22 @@ class InvoicesStore(InvoiceReturnsStore, InvoiceAttachmentsStore, InvoiceNumbers
             self._freeze_document_equivalents(db, entry_id)
             db.execute("INSERT INTO audit_log(user_id,action,entity,entity_id,details,created_at) VALUES(?,?,?,?,?,?)",
                        (user_id, "update", "invoice", invoice_id, json.dumps({"fields": sorted(item.keys())}), utcnow()))
-            self._post_invoice_payment(db, invoice_id, user_id, item.get("cash_account"))
+            # Editing classification alone is not an instruction to reconstruct
+            # a legacy missing payment or to replace a settled entry's history.
+            # The explicit repair action remains create_missing_invoice_payments.
+            old_method = str(existing["payment_method"] or "").strip().lower()
+            new_method = str(item.get("payment_method") or "").strip().lower()
+            old_cash = self._payment_account(old_method, existing["payment_account"])
+            new_cash = self._payment_account(new_method, item.get("cash_account") or existing["payment_account"])
+            payment_changed = (Decimal(str(existing["amount_paid"] or 0)) != amount_paid
+                or old_method != new_method or old_cash != new_cash
+                or any(str(existing[key] or "") != str(value or "") for key, value in (
+                    ("invoice_date", item["invoice_date"]), ("currency", currency),
+                    ("kind", kind), ("party_id", party["id"]), ("status", status))))
+            has_inline_payment = db.execute("SELECT 1 FROM journal_entries WHERE source_type='invoice_payment' AND source_id=?",
+                                            (invoice_id,)).fetchone()
+            if payment_changed or (has_inline_payment and existing["supplier_account"] != supplier_account):
+                self._post_invoice_payment(db, invoice_id, user_id, item.get("cash_account"))
             row = db.execute("""SELECT i.id,i.org,i.invoice_number,i.invoice_date,p.name party_name,i.kind,i.currency,
                 i.subtotal,i.deductible_subtotal,i.non_deductible_subtotal,i.vat,i.total,i.status,i.currency_issue,i.supplier_account,i.vat_account,
                 i.expense_account,i.entry_type,i.debit_override,i.credit_override,i.supplier_side,i.vat_side,i.expense_side,i.expense_no_vat_account,i.expense_no_vat_side,i.source_row,i.due_date,i.payment_status,i.amount_paid,

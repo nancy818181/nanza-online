@@ -29,6 +29,19 @@ version distinguishes these fixes from development packages already labelled142.
   writing; unusually large year archives receive an explicit refusal. Ordinary
   rollback is tested; power-loss atomicity across multiple WAL files is not
   claimed. Existing account renames and bulk imports retain their own workflows.
+- A first page visit resets its scroll position immediately. The former delayed
+  reset could undo a wheel/keyboard scroll made in the first200ms. Returning to
+  a previously opened page retains the accountant's position. The navigation
+  regression and the existing real-Tk wheel test cover these separate paths.
+- Reclassifying an uploaded invoice's expense portions no longer creates a
+  missing legacy cash settlement or replaces an unchanged inline payment's
+  stored rows/book values. Payment edits still update their settlement; changing
+  a supplier updates an existing linked settlement. Backfilling old missing
+  payments remains an explicit reviewed action. Synthetic regression tests
+  reproduce both the missing-entry and already-settled cases.
+- The invoice change audit now records before/after values of both expense
+  portions and the account used for the portion without VAT, even when the total
+  and VAT are unchanged.
 
 Focused checks:
 `python -m unittest tests.test_account_print_layout tests.test_uploaded_invoice_editor tests.test_fx_book_cents -v`

@@ -6,6 +6,8 @@ Python desktop accounting, company-scoped data service, and a Flutter mobile com
 
 Includes the approved FX/VAT and Classic2.9.142 candidate below, plus the1December account-print and invoice-editor fixes. The next unique number distinguishes this delivery from2.9.142 development packages. See `docs/RELEASE_2.9.143.md` for the tested scope; installation/build evidence remains distinct from sole-ledger acceptance.
 
+First-visit navigation resets the page before returning control, rather than scheduling a delayed reset that can undo the accountant's first scroll. Existing pages keep their scroll position on return. Release checks retain their original code-health thresholds.
+
 ## Version 2.9.142 — approved FX book cents and final-acceptance candidate
 
 - Trial Balance and Statement of Account print USD/LBP groups together on one A4 landscape width, with measured monetary columns, wrapped descriptions and intact totals. Short reports fit one page; long statements retain every transaction with repeated currency/account headers. Excel print setup fits one page across.

@@ -829,7 +829,9 @@ def _account_print_meta(text):
         columns = columns.replace("Account currency", "عملة الحساب")
         return f"الحسابات: {low} إلى {high}   العملات: {currencies}   أعمدة العرض: {columns}"
     if text.startswith("Period: "):
-        return text.replace("Period: ", "الفترة: ", 1).replace(" to ", " إلى ").replace("beginning", "البداية").replace("today", "اليوم").replace("(with carried-forward opening balances)", "(مع أرصدة أول المدة)")
+        return (text.replace("Period: ", "الفترة: ", 1).replace(" to ", " إلى ")
+                .replace("beginning", "البداية").replace("today", "اليوم")
+                .replace("(with carried-forward opening balances)", "(مع أرصدة أول المدة)"))
     if text.startswith("Printed: "): return text.replace("Printed: ", "تاريخ الطباعة: ", 1)
     return text
 

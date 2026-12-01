@@ -379,7 +379,9 @@ class InvoicesMixin(SalesInvoiceMixin):
                 if total is None: return
                 difference=total-deductible-non_deductible-vat
                 if difference:
-                    difference_var.set(editor_message("Difference: {difference} {currency} — original total {total}; reconcile the entered amounts before saving.",difference=f"{difference:,.2f}",currency=variables['currency'].get(),total=f"{total:,.2f}"))
+                    template="Difference: {difference} {currency} — original total {total}; reconcile the entered amounts before saving."
+                    difference_var.set(editor_message(template,difference=f"{difference:,.2f}",
+                        currency=variables['currency'].get(),total=f"{total:,.2f}"))
                     difference_label.config(fg="#8B1E1E")
                 else:
                     difference_var.set(editor_message("Difference: 0.00 {currency} — amounts agree with the original total.",currency=variables['currency'].get()))
@@ -418,7 +420,9 @@ class InvoicesMixin(SalesInvoiceMixin):
             except (ValueError,ArithmeticError):
                 return messagebox.showwarning("Invoices","Deductible, Non-Deductible, VAT, and Total must be valid numbers",parent=window)
             if subtotal+vat!=total:
-                return messagebox.showwarning("Invoices",editor_message("Difference: {difference} {currency}. Reconcile the entered amounts with the original total before saving.",difference=f"{total-subtotal-vat:,.2f}",currency=values['currency']),parent=window)
+                template="Difference: {difference} {currency}. Reconcile the entered amounts with the original total before saving."
+                return messagebox.showwarning("Invoices",editor_message(template,
+                    difference=f"{total-subtotal-vat:,.2f}",currency=values['currency']),parent=window)
             if amount_paid<0 or amount_paid>total:
                 return messagebox.showwarning("Invoices","Amount paid must be between zero and Total",parent=window)
             method=values.get("payment_method") or ""
