@@ -2,6 +2,19 @@
 
 # English text -> Arabic text. Generated from the screens; edit freely.
 AR = {
+    'Enter valid amounts to check the difference.': 'أدخل مبالغ صحيحة للتحقق من الفرق.',
+    'Difference: {difference} {currency} — original total {total}; reconcile the entered amounts before saving.': 'الفرق: {difference} {currency} — الإجمالي الأصلي {total}؛ طابق المبالغ المدخلة قبل الحفظ.',
+    'Difference: 0.00 {currency} — amounts agree with the original total.': 'الفرق: 0.00 {currency} — المبالغ مطابقة للإجمالي الأصلي.',
+    'Difference: {difference} {currency}. Reconcile the entered amounts with the original total before saving.': 'الفرق: {difference} {currency}. طابق المبالغ المدخلة مع الإجمالي الأصلي قبل الحفظ.',
+    'Open a saved purchase first using Find purchase.': 'افتح فاتورة شراء محفوظة أولاً من البحث عن المشتريات.',
+    'Opening': 'افتتاحي',
+    'Account Name': 'اسم الحساب',
+    'Debit Balance': 'رصيد مدين',
+    'Credit Balance': 'رصيد دائن',
+    'Opening balance (carried forward)': 'رصيد أول المدة',
+    'TOTAL / CLOSING BALANCE': 'المجموع / رصيد آخر المدة',
+    'GRAND TOTAL': 'المجموع العام',
+    'Trial Balance (Balance des Comptes)': 'ميزان المراجعة',
     'FINANCIAL OVERVIEW': 'نظرة مالية عامة',
     'Company performance': 'أداء الشركة',
     'VIEW SETTINGS': 'إعدادات العرض',
@@ -3903,6 +3916,7 @@ AR.update({
     "These expenses stay in the books (profit and loss); they are added back to the accounting profit in the income tax computation.": "تبقى هذه الأعباء في الدفاتر وقائمة الدخل، وتضاف إلى الربح المحاسبي عند احتساب الربح الخاضع لضريبة الدخل.",
 })
 PATTERNS += (
+    (r"(\d+) account\(s\)", "{1} حساباً"),
     (r"Fiscal year (\d{4})", "السنة المالية {1}"),
     (r"Expenses not deductible for income tax - (\d{4})", "أعباء غير مقبولة ضريبياً - {1}"),
     (r"Income not subject to income tax - (\d{4})", "إيرادات غير خاضعة لضريبة الدخل - {1}"),

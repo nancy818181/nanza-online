@@ -4,6 +4,8 @@ Python desktop accounting, company-scoped data service, and a Flutter mobile com
 
 ## Version 2.9.142 — approved FX book cents and final-acceptance candidate
 
+- Trial Balance and Statement of Account print USD/LBP groups together on one A4 landscape width, with measured monetary columns, wrapped descriptions and intact totals. Short reports fit one page; long statements retain every transaction with repeated currency/account headers. Excel print setup fits one page across.
+- Purchases has a direct Accounts action for an open uploaded invoice. The existing invoice editor shows full wrapped account number/name labels, keeps the original invoice total fixed, displays any allocation difference and blocks a mismatched save. No automatic balancing account is introduced.
 - Owner approval27November2026: new foreign documents keep HALF_UP cent book equivalents in the existing journal columns. Native amounts and historical posted lines remain unchanged. Explicit zero-native rounding lines use the existing exchange gain/loss accounts and reverse with their document.
 - Allocation FX uses rounded carrying values and cumulative proportional shares; the final allocation receives the remaining cents. Repeated allocations append only changed valuations. Connected settlements are recalculated on reallocation; period locks remain enforced.
 - The approved100.15EUR example at1.10, settled50.08+50.07 at1.20, records110.17/60.10/60.08USD, gain10.01 and zero party balance. Historical residuals require a separately reviewed correction; no bulk rewrite or zeroing is performed.

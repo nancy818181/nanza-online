@@ -276,7 +276,11 @@ def build_account_report(db, options):
                 total_debit = {c: account["debit"][c] + (opening_debit[c] if carry else ZERO) for c in columns}
                 total_credit = {c: account["credit"][c] + (opening_credit[c] if carry else ZERO) for c in columns}
                 rows.append(["", "", "TOTAL / CLOSING BALANCE"] + [""] * (pad - 3) + money_cells(total_debit, total_credit)); totals.append(len(rows) - 1)
-                sections.append({"heading": f"{account['code']} - {account['name']}   |   {heading_currency}", "headers": headers, "rows": rows, "total_rows": totals})
+                sections.append({"heading": f"{account['code']} - {account['name']}   |   {heading_currency}", "headers": headers, "rows": rows, "total_rows": totals,
+                                 "print_layout": "account_detail", "print_text_columns": pad, "print_account_code": account["code"],
+                                 "print_currency_groups": [{"label": currency.split(" | ")[0] if c == "account" else c,
+                                     "start": pad + index * (2 if balance_format else 3), "count": 2 if balance_format else 3}
+                                     for index, c in enumerate(columns)]})
             continue
         budget_currency = currency.split(" | ")[0] if first == "account" else first
         budgets = {}
@@ -370,7 +374,12 @@ def build_account_report(db, options):
             filler = [""] * (len(headers) - 6)
             for prefix, title in (("6", "Budget total - expenses (class 6)"), ("7", "Budget total - revenues (class 7)")):
                 if any(_digits(a["code"])[:1] == prefix for a in group): rows.append(["", title] + filler + budget_cells([], prefix=prefix)); totals.append(len(rows) - 1)
-        sections.append({"heading": f"Trial balance - {heading_currency}", "headers": headers, "rows": rows, "total_rows": totals})
+        per_currency = (1 if carry else 0) + (2 if balance_format else 3)
+        sections.append({"heading": f"Trial balance - {heading_currency}", "headers": headers, "rows": rows, "total_rows": totals,
+                         "print_layout": "account_summary", "print_text_columns": 2,
+                         "print_currency_groups": [{"label": currency.split(" | ")[0] if c == "account" else c,
+                             "start": 2 + index * per_currency, "count": per_currency}
+                             for index, c in enumerate(columns)]})
     if not sections: sections = [{"heading": "No movements", "headers": ["Note"], "rows": [["No accounts match these options"]], "total_rows": []}]
     company = db.settings()
     title = ("Statement of Account" if options.get("statement") else "Detailed Accounts") if detailed else "Trial Balance (Balance des Comptes)"

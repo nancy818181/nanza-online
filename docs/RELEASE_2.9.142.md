@@ -3,6 +3,23 @@
 This candidate includes the previously unpublished Classic2.9.141 changes plus
 the owner's approved new-document currency-cent policy and a VAT form correction.
 
+## Account reports and uploaded-invoice entry (1December follow-up)
+
+Trial Balance and Statement of Account keep both currency groups on the same
+A4 landscape width. Numeric columns use measured font widths, including bold
+totals and parentheses; description columns receive the remaining room. Currency
+headings repeat on continuation pages, together with the statement account code.
+Every row is retained. Short reports fit one page; a long statement paginates
+vertically rather than making figures unreadably small. Excel fit-to-width is1.
+
+Purchases exposes the existing invoice editor directly through Accounts, including
+both cost and supplier account fields. Account labels wrap the complete number
+and name beneath their entry. The supplier's original total stays fixed while
+taxable/exempt/VAT portions change. A visible difference blocks a mismatched save;
+no suspense amount is silently posted. The established invoice update API and
+its audit/lock rules remain in use; this UI change does not introduce a new
+posted-invoice correction policy.
+
 ## Financial scope
 
 On27November2026 Bassam approved HALF_UP cents for new foreign documents in the

@@ -264,6 +264,8 @@ class PurchasesMixin:
         f["status_label"] = tk.Label(heading, text="DRAFT", bg=LIGHT, fg=NAVY, font=("Segoe UI",9,"bold"))
         f["status_label"].pack(side="right",padx=(8,0))
         self.action_button(heading, "Upload PDF", self.choose_purchase_pdf).pack(side="left", padx=3)
+        f["edit_accounts_button"] = self.action_button(heading, "Accounts", self.edit_purchase_accounts)
+        f["edit_accounts_button"].pack(side="left",padx=3)
         for button in heading.winfo_children():
             if isinstance(button, tk.Button): button._saber_compact = True
         f["org"] = tk.StringVar(value="Yes")
@@ -1167,6 +1169,13 @@ class PurchasesMixin:
     def selected_purchase(self):
         form = self.purchase_form
         return form.get("rows", {}).get(form.get("selected_id"))
+
+    def edit_purchase_accounts(self):
+        """The same invoice editor, directly from the open purchase (including uploads)."""
+        invoice_id = self.purchase_form.get("id")
+        if not invoice_id:
+            return messagebox.showwarning("Purchases", "Open a saved purchase first using Find purchase.")
+        return self.edit_selected_invoice(invoice_id=invoice_id)
 
     def purchase_selected(self):
         row = self.selected_purchase(); f = self.purchase_form

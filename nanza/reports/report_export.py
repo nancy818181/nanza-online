@@ -653,6 +653,15 @@ def export_sections_excel(path, title, meta, sections):
             row = _excel_chart(ws, row, section["chart"])
     for column, value in widths.items(): ws.column_dimensions[get_column_letter(column)].width = value
     ws.sheet_view.showGridLines = True
+    if sections and all(s.get("print_layout") in ("account_summary", "account_detail") for s in sections):
+        from openpyxl.worksheet.properties import PageSetupProperties
+        ws.page_setup.orientation = "landscape"; ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+        ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
+        ws.print_area = f"A1:{get_column_letter(width)}{row - 1}"
+        ws.print_options.horizontalCentered = True
+        ws.page_margins.left = ws.page_margins.right = .25
+        ws.oddFooter.right.text = "&P / &N"
     _right_to_left(wb,_report_rtl(sections)); wb.save(path)
 
 
@@ -770,6 +779,61 @@ def export_sections_pdf(path, title, meta, sections):
     return _build_sections_pdf(path, title, meta, sections, {}, {})
 
 
+def _account_print_widths(section, headers, body, available, regular, bold_font):
+    """Fit account reports across A4 without breaking currency groups into bands.
+
+    Measure actual printed figures (including bold totals), then give remaining
+    width to descriptions. Text may wrap; monetary cells must fit intact.
+    Unusually wide optional reports retain the generic paginated fallback.
+    """
+    if section.get("print_layout") not in ("account_summary", "account_detail"):
+        return None
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    text_count = int(section.get("print_text_columns") or 2)
+    count = len(headers)
+    if not 0 < text_count < count:
+        return None
+    for size in (8, 7.5, 7):
+        widths = []
+        for column in range(text_count, count):
+            values = [str(row[column]) for row in body]
+            number_width = max((stringWidth(v, font, size) for v in values for font in (regular, bold_font)), default=0)
+            header_width = max((stringWidth(word, bold_font, size) for word in str(headers[column]).split()), default=0)
+            # ReportLab's paragraph line fitting includes a small tolerance;
+            # leave breathing room beyond the two4pt cell paddings.
+            widths.append(max(34, number_width + 11, header_width + 11))
+        if section["print_layout"] == "account_summary":
+            code_width = max((stringWidth(str(row[0]), bold_font, size) for row in body), default=0) + 8
+            minimum = [max(48, code_width), 105]
+            weights = [0, 1]
+        else:
+            # Date / voucher / description, then optional reference/dimension fields.
+            minimum = [53, 61, 105] + [40] * max(0, text_count - 3)
+            weights = [0, .2, 1] + [.2] * max(0, text_count - 3)
+        spare = available - sum(widths) - sum(minimum)
+        if spare >= 0:
+            text_widths = [width + spare * weight / sum(weights) for width, weight in zip(minimum, weights)]
+            return text_widths + widths, size
+    return None
+
+
+def _account_print_meta(text):
+    """Translate fixed account-report metadata without translating legal names."""
+    if not arabic_reports() or not isinstance(text, str): return text
+    if text.startswith("Company: "): return "الشركة: " + text[len("Company: "):]
+    match = _re.fullmatch(r"Accounts: (.*?) to (.*?)   Currencies: (.*?)   Columns: (.*)", text)
+    if match:
+        low, high, currencies, columns = match.groups()
+        low = "الأول" if low == "first" else low; high = "الأخير" if high == "last" else high
+        currencies = "جميع العملات" if currencies == "All" else currencies
+        columns = columns.replace("Account currency", "عملة الحساب")
+        return f"الحسابات: {low} إلى {high}   العملات: {currencies}   أعمدة العرض: {columns}"
+    if text.startswith("Period: "):
+        return text.replace("Period: ", "الفترة: ", 1).replace(" to ", " إلى ").replace("beginning", "البداية").replace("today", "اليوم").replace("(with carried-forward opening balances)", "(مع أرصدة أول المدة)")
+    if text.startswith("Printed: "): return text.replace("Printed: ", "تاريخ الطباعة: ", 1)
+    return text
+
+
 def _page_marker(store, key):
     """A zero-size flowable that writes down the page it lands on."""
     from reportlab.platypus import Flowable
@@ -794,6 +858,7 @@ def _logo_flowable(encoded, max_width, max_height):
 def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages):
     from reportlab.lib.styles import ParagraphStyle
     financial = is_financial_pack(title)
+    compact_accounts = bool(sections) and all(s.get("print_layout") in ("account_summary", "account_detail") for s in sections)
     page = A4 if financial else landscape(A4)
     doc = SimpleDocTemplate(path if hasattr(path, "write") else str(path), pagesize=page,  # 2.9.98: the first pass writes to memory, not to a file named "<_io.BytesIO ...>"
                              rightMargin=8*mm, leftMargin=8*mm, topMargin=10*mm, bottomMargin=12*mm, title=title)
@@ -806,6 +871,11 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
         for style in styles.byName.values(): style.fontName = regular
         for key in ("Title", "Heading1", "Heading2", "Heading3"): styles[key].fontName = bold_font
         styles["Normal"].fontSize=11; styles["Normal"].leading=15
+    elif compact_accounts:
+        styles["Title"].fontSize = 14; styles["Title"].leading = 18; styles["Title"].spaceAfter = 5
+        styles["Normal"].fontSize = 8; styles["Normal"].leading = 10
+        styles["Heading3"].fontSize = 10; styles["Heading3"].leading = 12
+        styles["Heading3"].spaceBefore = 5; styles["Heading3"].spaceAfter = 4
     header_style = ParagraphStyle("header", parent=styles["Normal"], fontName=bold_font,
                                   fontSize=10 if financial else 8, leading=13 if financial else 10,
                                   textColor=colors.HexColor("#071B2E") if financial else colors.white, alignment=1)
@@ -818,8 +888,9 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
     else:
         story = [pdf_paragraph(title, styles["Title"], True)]
         printed = any(str(line).startswith("Printed") for line in meta or [])  # 2.9.132: one date line, not "Printed" and "Generated"
-        for line in list(meta or []) + ([] if printed else [f"{_ar('Generated')}: {datetime.now():%d-%m-%Y %H:%M}"]): story.append(pdf_paragraph(line, styles["Normal"]))
-        story.append(Spacer(1, 4*mm))
+        for line in list(meta or []) + ([] if printed else [f"{_ar('Generated')}: {datetime.now():%d-%m-%Y %H:%M}"]):
+            story.append(pdf_paragraph(_account_print_meta(line) if compact_accounts else line, styles["Normal"]))
+        story.append(Spacer(1, (2 if compact_accounts else 4)*mm))
     centred = ParagraphStyle("centred-heading", parent=styles["Heading3"], alignment=1)
     subheading = ParagraphStyle("sub-heading", parent=styles["Normal"], fontName=bold_font, spaceBefore=4)
     # ReportLab frames add 6pt padding on each side of doc.width.
@@ -835,6 +906,10 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
             logo = _logo_flowable(section["logo_b64"], doc.width * 0.35, 22*mm)
             if logo: story += [logo, Spacer(1, 3*mm)]
         heading_text = section["heading"]; sub = str(section.get("subheading") or "").strip()
+        if compact_accounts and report_rtl:
+            if heading_text.startswith("Trial balance - "):
+                heading_text = "ميزان المراجعة — " + heading_text[len("Trial balance - "):]
+            heading_text = heading_text.replace(" equivalent", " (معادل)")
         if financial and sub and heading_text.endswith(sub) and heading_text != sub:  # 2.9.132: the period on a second line
             story.append(pdf_paragraph(heading_text[:-len(sub)].strip(), centred if section.get("center") else styles["Heading3"], True))
             story.append(pdf_paragraph(sub, ParagraphStyle("sub-period", parent=styles["Normal"], alignment=1 if section.get("center") else 0, spaceAfter=6)))
@@ -860,7 +935,11 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
             from reportlab.platypus import KeepTogether
             heading = story.pop()  # the heading stays on the same page as its chart
             story += [KeepTogether([heading, chart3d.reportlab_drawing(chart3d.chart_from_spec(section["chart"]), available)]), Spacer(1, 3*mm)]
-        headers = section["headers"]; count = len(headers)
+        headers = list(section["headers"]); count = len(headers)
+        currency_groups = section.get("print_currency_groups") or []
+        for group in currency_groups:
+            for column in range(group["start"], min(count, group["start"] + group["count"])):
+                headers[column] = _ar(headers[column].replace(" (" + group["label"] + ")", "").replace(" (period)", ""))
         if not count:
             continue
         text_of = _accounting_text if financial else _cell_text  # 2.9.83: (1,234) for negative amounts in the financial statements
@@ -899,10 +978,20 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
         weights=section.get('column_weights')
         if weights and len(weights)==count and all(weight>0 for weight in weights):
             widths=[available*weight/sum(weights) for weight in weights]
+        account_fit = _account_print_widths(section, headers, body, available, regular, bold_font)
+        section_cell, section_number, section_bold, section_number_bold = cell_style, number_style, cell_bold, number_bold
+        section_header = header_style
+        if account_fit:
+            widths, font_size = account_fit
+            section_cell = ParagraphStyle("account-cell", parent=cell_style, fontSize=font_size, leading=font_size + 2)
+            section_number = ParagraphStyle("account-number", parent=section_cell, alignment=2)
+            section_bold = ParagraphStyle("account-bold", parent=section_cell, fontName=bold_font)
+            section_number_bold = ParagraphStyle("account-number-bold", parent=section_number, fontName=bold_font)
+            section_header = ParagraphStyle("account-header", parent=header_style, fontSize=font_size, leading=font_size + 1)
         # Keep a readable minimum font and column width rather than shrinking the whole table.
         # Wide sections are divided into consecutive bands, repeating the identifying first column.
         bands = []
-        if sum(widths) <= available:
+        if sum(widths) <= available + .01:
             bands = [list(range(count))]
         else:
             current = [0]
@@ -917,24 +1006,45 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
                   for i, width in enumerate(widths)] if len(bands) > 1 else [min(width, available) for width in widths]
         def header_cell(text):
             parts = [p.strip() for p in str(text).split(" | ")]
-            if len(parts) == 1: return pdf_paragraph(parts[0], header_style, True)
-            return [pdf_paragraph(p, header_style, True) for p in parts]  # English above, Arabic below
+            if len(parts) == 1: return pdf_paragraph(parts[0], section_header, True)
+            return [pdf_paragraph(p, section_header, True) for p in parts]  # English above, Arabic below
         if report_rtl and len(bands) == 1: bands = [bands[0][::-1]]  # 2.9.119: the first column on the right
         for band in bands:
             if len(bands) > 1:
                 story.append(pdf_paragraph(f"Columns {band[1] + 1}–{band[-1] + 1} of {count} (first column repeated)", styles["Normal"]))
             data = [[header_cell(headers[i]) for i in band]]
+            group_spans = []
+            if account_fit and len(bands) == 1 and currency_groups:
+                group_row = [""] * len(band)
+                for group in currency_groups:
+                    positions = sorted(band.index(i) for i in range(group["start"], group["start"] + group["count"]) if i in band)
+                    if positions:
+                        group_row[positions[0]] = header_cell(group["label"])
+                        group_spans.append((positions[0], positions[-1]))
+                account_code = section.get("print_account_code")
+                if account_code:
+                    positions = sorted(band.index(i) for i in range(int(section["print_text_columns"])) if i in band)
+                    group_row[positions[0]] = header_cell(account_code)
+                    group_spans.append((positions[0], positions[-1]))
+                data.insert(0, group_row)
+            header_rows = len(data)
             bold_rows = set(section.get("total_rows") or [])
             if financial:  # 2.9.83: caption-only rows (ASSETS, CASH FLOWS FROM ...) are headings
                 bold_rows |= {n for n, r in enumerate(body) if r and r[0] and len(r) > 1 and all(not v for v in r[1:])}
             for number, row in enumerate(body):
                 bold = number in bold_rows
-                data.append([pdf_paragraph(row[i], (number_bold if bold else number_style) if _looks_numeric(row[i]) else (cell_bold if bold else cell_style), bold) for i in band])
-            table = Table(data, repeatRows=1, splitInRow=1, colWidths=[widths[i] for i in band])
+                data.append([pdf_paragraph(row[i], (section_number_bold if bold else section_number) if _looks_numeric(row[i]) else (section_bold if bold else section_cell), bold) for i in band])
+            table = Table(data, repeatRows=header_rows, splitInRow=1, colWidths=[widths[i] for i in band])
             style = [("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#071B2E")),
                      ("GRID", (0, 0), (-1, -1), .25, colors.grey), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                     ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F3F6F8")]),
+                     ("ROWBACKGROUNDS", (0, header_rows), (-1, -1), [colors.white, colors.HexColor("#F3F6F8")]),
                      ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
+            if group_spans:
+                style += [("BACKGROUND", (0, 0), (-1, header_rows - 1), colors.HexColor("#071B2E")),
+                          ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4)]
+                for left, right in group_spans:
+                    style.append(("SPAN", (left, 0), (right, 0)))
+                    style.append(("LINEBEFORE", (left, 0), (left, -1), .6, colors.HexColor("#9AAABA")))
             if financial:
                 style=[("BACKGROUND",(0,0),(-1,0),colors.HexColor("#EDF2F6")),
                        ("LINEBELOW",(0,0),(-1,0),.7,colors.HexColor("#071B2E")),
@@ -947,7 +1057,7 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
                                   ("TOPPADDING",(0,index+1),(-1,index+1),7)]
             for position, column in enumerate(band):
                 if any(value and _looks_numeric(value) for value in (row[column] for row in body)):
-                    style.append(("ALIGN", (position, 1), (position, -1), "RIGHT"))
+                    style.append(("ALIGN", (position, header_rows), (position, -1), "RIGHT"))
             for index in section.get("total_rows") or []:
                 if 0 <= index < len(body):
                     if financial:
@@ -956,9 +1066,9 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
                         if index in section.get("major_total_rows",[]):
                             style += [("LINEBELOW",(0,index+1),(-1,index+1),1,colors.HexColor("#071B2E")),
                                       ("BACKGROUND",(0,index+1),(-1,index+1),colors.HexColor("#F2F5F8"))]
-                    else:style += [("BACKGROUND", (0, index + 1), (-1, index + 1), colors.HexColor("#E8EDF2"))]
+                    else:style += [("BACKGROUND", (0, index + header_rows), (-1, index + header_rows), colors.HexColor("#E8EDF2"))]
             for index in section.get('warning_rows',[]):
-                if 0<=index<len(body):style.append(("BACKGROUND",(0,index+1),(-1,index+1),colors.HexColor("#FFF0EB")))
+                if 0<=index<len(body):style.append(("BACKGROUND",(0,index+header_rows),(-1,index+header_rows),colors.HexColor("#FFF0EB")))
             table.setStyle(TableStyle(style))
             if section.get("keep_together") and len(bands) == 1 and not section.get("chart"):
                 # Keep short summary tables with their heading when they fit a page.
@@ -983,6 +1093,13 @@ def _build_sections_pdf(path, title, meta, sections, found_pages, contents_pages
             from reportlab.pdfbase.pdfmetrics import stringWidth
             while company and stringWidth(company,font,8)>doc.width:company=company[:-1]
             canvas.setFont(font,8);canvas.drawCentredString(page[0]/2,page[1]-6*mm,company)
+        elif compact_accounts and document.page > 1 and meta:
+            company = _account_print_meta(str(meta[0]))
+            font = (arabic_fonts()[0] if has_arabic(company) else regular) or regular
+            company = shape_arabic(company)
+            from reportlab.pdfbase.pdfmetrics import stringWidth
+            while company and stringWidth(company, font, 7) > available: company = company[:-1]
+            canvas.setFont(font, 7); canvas.drawCentredString(page[0]/2, page[1]-6*mm, company)
         # A continuation header may change the font; select the footer font at draw time.
         footer_font = (arabic_fonts()[0] if has_arabic(footer_title) else regular) or regular
         canvas.setFont(footer_font, 7)

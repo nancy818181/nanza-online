@@ -4,6 +4,7 @@ DD-MM-YYYY dates, a draft voucher that must stay out)."""
 import tests_setup  # noqa: F401
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -45,11 +46,15 @@ class PerformanceKeepsFiguresTest(unittest.TestCase):
         u = self.db.user_for_token(self.db.login("admin", "secret12345")["token"])["id"]
         self.db.save_exchange_rate({"date_from": "01-01-2026", "date_to": "30-06-2026", "from_currency": "USD", "to_currency": "LBP", "rate": "89500"}, u)
         self.db.save_exchange_rate({"date_from": "01-07-2026", "date_to": "31-12-2026", "from_currency": "USD", "to_currency": "LBP", "rate": "89750"}, u)
-        for i, (day, cur, amount) in enumerate((("05-01-2026", "USD", "100.10"), ("05-01-2026", "LBP", "8950000"), ("17-03-2026", "USD", "0.07"),
-                                                 ("01-07-2026", "LBP", "1234567.89"), ("15-08-2026", "USD", "999.99"), ("31-12-2026", "USD", "12.34"))):
-            self.db.import_invoice({"invoice_number": f"S-{i}", "kind": "sale", "invoice_date": day, "party_name": f"C{i % 2}", "currency": cur,
-                                    "subtotal": amount, "vat": str((Decimal(amount) * Decimal("0.11")).quantize(Decimal("0.01"))),
-                                    "total": str(Decimal(amount) + (Decimal(amount) * Decimal("0.11")).quantize(Decimal("0.01"))), "status": "posted"}, u)
+        # This is the exact legacy2.9.131 performance oracle. Keep its fixtures
+        # as legacy rows; the approved new-document cents policy is independently
+        # asserted in test_fx_book_cents, without changing these expected values.
+        with patch.object(self.db, '_freeze_document_equivalents'):
+            for i, (day, cur, amount) in enumerate((("05-01-2026", "USD", "100.10"), ("05-01-2026", "LBP", "8950000"), ("17-03-2026", "USD", "0.07"),
+                                                     ("01-07-2026", "LBP", "1234567.89"), ("15-08-2026", "USD", "999.99"), ("31-12-2026", "USD", "12.34"))):
+                self.db.import_invoice({"invoice_number": f"S-{i}", "kind": "sale", "invoice_date": day, "party_name": f"C{i % 2}", "currency": cur,
+                                        "subtotal": amount, "vat": str((Decimal(amount) * Decimal("0.11")).quantize(Decimal("0.01"))),
+                                        "total": str(Decimal(amount) + (Decimal(amount) * Decimal("0.11")).quantize(Decimal("0.01"))), "status": "posted"}, u)
         self.db.save_journal_voucher({"entry_date": "10-09-2026", "description": "x", "currency": "LBP"},
                                      [{"account_code": "6262", "debit": "500000"}, {"account_code": "531", "credit": "500000"}], u)
         self.db.save_journal_voucher({"entry_date": "11-09-2026", "description": "draft", "currency": "USD"},
