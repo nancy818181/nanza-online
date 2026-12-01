@@ -1,6 +1,7 @@
 """2.9.100: release discipline and code health, checked on every push (Linux and Windows)."""
 import re
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import release_check
@@ -30,6 +31,64 @@ class ReleaseCheckTest(unittest.TestCase):
     def test_no_new_star_imports(self):
         found = {f.name for f in ALL_FILES() if re.search(r"^from \S+ import \*", f.read_text(encoding="utf-8"), re.M)}
         self.assertEqual(found - STAR_IMPORT_FILES, set(), "new 'from x import *' - import the names you use")
+
+
+class InstallerStartupEvidenceTest(unittest.TestCase):
+    def _legacy_snapshot(self, folder):
+        import sqlite3
+        with closing(sqlite3.connect(Path(folder) / 'legacy.db')) as db, db:
+            db.executescript("CREATE TABLE invoices(id INTEGER PRIMARY KEY,total TEXT); INSERT INTO invoices VALUES(1,'111');"
+                             "CREATE TABLE app_settings(key TEXT,value TEXT);")
+        from tools.check_installer_acceptance import snapshot
+        return snapshot(Path(folder))
+
+    def test_additive_columns_are_recorded_without_ignoring_changed_original_amounts(self):
+        import sqlite3
+        import tempfile
+        from tools.check_installer_acceptance import snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            before = self._legacy_snapshot(folder)
+            with closing(sqlite3.connect(Path(folder) / 'legacy.db')) as db, db:
+                db.execute("ALTER TABLE invoices ADD COLUMN org TEXT DEFAULT 'Yes'")
+            self.assertIn('org', snapshot(Path(folder))['legacy.db']['invoices']['columns'])
+            self.assertEqual(snapshot(Path(folder), baseline=before), before)
+            with closing(sqlite3.connect(Path(folder) / 'legacy.db')) as db, db:
+                db.execute("UPDATE invoices SET total='112' WHERE id=1")
+            self.assertNotEqual(snapshot(Path(folder), baseline=before), before)
+
+    def test_removed_original_column_is_a_failed_upgrade(self):
+        import sqlite3
+        import tempfile
+        from tools.check_installer_acceptance import snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            before = self._legacy_snapshot(folder)
+            with closing(sqlite3.connect(Path(folder) / 'legacy.db')) as db, db:
+                db.execute('ALTER TABLE invoices RENAME COLUMN total TO changed_total')
+            with self.assertRaisesRegex(ValueError, 'removed original columns'):
+                snapshot(Path(folder), baseline=before)
+
+    def test_previous_launch_marker_cannot_satisfy_upgrade_startup(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from tools.check_installer_acceptance import prepare_window_marker
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'RUNNER_TEMP': folder}):
+            data = Path(folder) / 'upgrade-data'; data.mkdir()
+            marker = data / '.nanza.window'; marker.write_text('old-window')
+            self.assertEqual(prepare_window_marker(data), marker.resolve())
+            self.assertFalse(marker.exists(), 'A stopped previous package must not prove new-package startup')
+            self.assertEqual(prepare_window_marker(data), marker.resolve())
+
+    def test_marker_cleanup_refuses_any_path_outside_disposable_runner(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from tools.check_installer_acceptance import prepare_window_marker
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as other:
+            marker = Path(other) / '.nanza.window'; marker.write_text('keep')
+            with patch.dict(os.environ, {'RUNNER_TEMP': folder}), self.assertRaises(ValueError):
+                prepare_window_marker(other)
+            self.assertEqual(marker.read_text(), 'keep')
 
 
 class ErrorHandlingTest(unittest.TestCase):

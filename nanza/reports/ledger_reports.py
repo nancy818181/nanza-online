@@ -98,7 +98,7 @@ def _load_lines(db, options):
     high = _key(options.get("account_to") or "", "9") if _digits(options.get("account_to")) else None
     currencies = [c.upper() for c in (options.get("currencies") or []) if c]
     bilan = _truthy(options.get("balance_sheet_only", False)); result = _truthy(options.get("profit_loss_only", False))
-    kept = []; rate_cache = {}
+    kept = []
     requested = {options.get("first_column", "account"), options.get("second_column", "LBP")}
     for row in rows:
         try: row["iso_date"] = iso_date(row["entry_date"])
@@ -137,11 +137,8 @@ def _load_lines(db, options):
             for target in ("LBP", "USD"):
                 if row["currency"] == target: row["signed"][target] = signed; continue
                 if signed == ZERO: row["signed"][target] = ZERO; continue
-                key = (row["currency"], target, row["iso_date"])
-                if key not in rate_cache:
-                    try: rate_cache[key] = db._converted_amount(Decimal("1"), row["currency"], target, row["iso_date"])
-                    except ValueError: rate_cache[key] = None
-                row["signed"][target] = signed * rate_cache[key] if rate_cache[key] is not None else None
+                try: row["signed"][target] = db._converted_amount(signed, row["currency"], target, row["iso_date"])
+                except ValueError: row["signed"][target] = None
         for target in (options.get("first_column"),options.get("second_column")):
             if target in (None,"account","LBP","USD","none") or target in row["signed"]: continue
             if row["account_currency"] == target:
@@ -149,10 +146,7 @@ def _load_lines(db, options):
             elif signed == ZERO:
                 row["signed"][target] = ZERO
             else:
-                key=(row["account_currency"],target,row["iso_date"])
-                if key not in rate_cache:
-                    rate_cache[key]=db._converted_amount(Decimal("1"),row["account_currency"],target,row["iso_date"])
-                row["signed"][target]=row["signed"]["account"]*rate_cache[key]
+                row["signed"][target]=db._converted_amount(row["signed"]["account"],row["account_currency"],target,row["iso_date"])
             if row.get("revalue_currency")==target and row.get("revalue_amount") not in (None,""):  # 2.9.78: DOE in these books
                 row["signed"][target]=row["signed"][target]+Decimal(str(row["revalue_amount"]))*(1 if signed>=0 else -1)
         for target in requested & {"LBP", "USD"}:
@@ -282,7 +276,11 @@ def build_account_report(db, options):
                 total_debit = {c: account["debit"][c] + (opening_debit[c] if carry else ZERO) for c in columns}
                 total_credit = {c: account["credit"][c] + (opening_credit[c] if carry else ZERO) for c in columns}
                 rows.append(["", "", "TOTAL / CLOSING BALANCE"] + [""] * (pad - 3) + money_cells(total_debit, total_credit)); totals.append(len(rows) - 1)
-                sections.append({"heading": f"{account['code']} - {account['name']}   |   {heading_currency}", "headers": headers, "rows": rows, "total_rows": totals})
+                sections.append({"heading": f"{account['code']} - {account['name']}   |   {heading_currency}", "headers": headers, "rows": rows, "total_rows": totals,
+                                 "print_layout": "account_detail", "print_text_columns": pad, "print_account_code": account["code"],
+                                 "print_currency_groups": [{"label": currency.split(" | ")[0] if c == "account" else c,
+                                     "start": pad + index * (2 if balance_format else 3), "count": 2 if balance_format else 3}
+                                     for index, c in enumerate(columns)]})
             continue
         budget_currency = currency.split(" | ")[0] if first == "account" else first
         budgets = {}
@@ -376,7 +374,12 @@ def build_account_report(db, options):
             filler = [""] * (len(headers) - 6)
             for prefix, title in (("6", "Budget total - expenses (class 6)"), ("7", "Budget total - revenues (class 7)")):
                 if any(_digits(a["code"])[:1] == prefix for a in group): rows.append(["", title] + filler + budget_cells([], prefix=prefix)); totals.append(len(rows) - 1)
-        sections.append({"heading": f"Trial balance - {heading_currency}", "headers": headers, "rows": rows, "total_rows": totals})
+        per_currency = (1 if carry else 0) + (2 if balance_format else 3)
+        sections.append({"heading": f"Trial balance - {heading_currency}", "headers": headers, "rows": rows, "total_rows": totals,
+                         "print_layout": "account_summary", "print_text_columns": 2,
+                         "print_currency_groups": [{"label": currency.split(" | ")[0] if c == "account" else c,
+                             "start": 2 + index * per_currency, "count": per_currency}
+                             for index, c in enumerate(columns)]})
     if not sections: sections = [{"heading": "No movements", "headers": ["Note"], "rows": [["No accounts match these options"]], "total_rows": []}]
     company = db.settings()
     title = ("Statement of Account" if options.get("statement") else "Detailed Accounts") if detailed else "Trial Balance (Balance des Comptes)"

@@ -178,7 +178,7 @@ class InvoicesMixin(SalesInvoiceMixin):
         from multi_select import chosen_values, matches
         branches=chosen_values(self.invoice_branch.get()) if self.invoice_branch.get()!="All Branches" else []
         if branches: rows=[r for r in rows if matches(r.get("branch_name") or "Head Office",self.invoice_branch.get())]
-        if hasattr(self,"invoice_type_box"):  # 2.9.68: Type tick list, D / C ticks
+        if "invoice_type_box" in self.__dict__:  # 2.9.68: Type tick list, D / C ticks
             self.invoice_type_box["values"]=sorted({self.invoice_entry_label(r) for r in rows})
             if chosen_values(self.invoice_type_filter.get()): rows=[r for r in rows if matches(self.invoice_entry_label(r),self.invoice_type_filter.get())]
             show_debit,show_credit=self.invoice_show_debit.get(),self.invoice_show_credit.get()
@@ -244,16 +244,25 @@ class InvoicesMixin(SalesInvoiceMixin):
             window.destroy(); self.load_invoices()
         self.action_button(window,"Save",save).grid(row=2,column=0,columnspan=2,pady=12)
 
-    def edit_selected_invoice(self):
-        selected=self.invoice_tree.selection()
-        if not selected:
-            return messagebox.showwarning("Invoices","Select one invoice row to edit")
-        invoice_id=selected[0]
-        row=self.invoice_rows.get(invoice_id)
+    def edit_selected_invoice(self, invoice_id=None):
+        from_purchase = invoice_id is not None
+        if invoice_id is None:
+            selected=self.invoice_tree.selection()
+            if not selected:
+                return messagebox.showwarning("Invoices","Select one invoice row to edit")
+            invoice_id=selected[0]
+            row=self.invoice_rows.get(invoice_id)
+        else:
+            try: row=self.client.invoice_detail(int(invoice_id))["invoice"]
+            except Exception as exc: return messagebox.showerror("Invoices",str(exc))
         if not row:
             return messagebox.showerror("Invoices","The selected invoice could not be found")
         window=tk.Toplevel(self); window.title(f'Edit Invoice {row["invoice_number"]}')
-        window.configure(bg=LIGHT); window.transient(self); window.grab_set(); window.resizable(False,False)
+        window.configure(bg=LIGHT); window.transient(self); window.grab_set(); window.resizable(True,True)
+        self.fit_dialog(window,1120,710,650,420)
+        footer=tk.Frame(window,bg=LIGHT); footer.pack(side="bottom",fill="x")
+        scroll,content=self.scrollable_page(window,fit_width=True);scroll.pack(fill="both",expand=True)
+        content.grid_columnconfigure(0,weight=1)
         variables={
             "invoice_number":tk.StringVar(value=row["invoice_number"]),
             "invoice_date":tk.StringVar(value=row["invoice_date"]),
@@ -281,9 +290,10 @@ class InvoicesMixin(SalesInvoiceMixin):
             "branch":tk.StringVar(value=row.get("branch_name") or "Head Office"),
         }
         # 2.9.78: details on top; below, one line per posting - account, D/C and amount - and the payment (method, account,
-        # amount). Amounts follow each other: VAT = rate x amount with VAT (until typed), Total = sum, and a paid method
-        # (Cash / Bank ...) fills its account (531 / 512) and the amount paid with the Total.
-        details=tk.Frame(window,bg=LIGHT); details.grid(row=0,column=0,sticky="ew",padx=6,pady=(6,0))
+        # amount). Keep the supplier's original total fixed while redistributing
+        # taxable/exempt/VAT amounts; an explicit difference must be resolved.
+        details=tk.Frame(content,bg=LIGHT); details.grid(row=0,column=0,sticky="ew",padx=6,pady=(6,0))
+        details.grid_columnconfigure(1,weight=1);details.grid_columnconfigure(3,weight=1)
         fields=[("Invoice Number","invoice_number"),("Date (DD-MM-YYYY)","invoice_date"),("Description","description"),("Branch","branch"),
                 ("Customer / Supplier","party_name"),("Type","kind"),("Currency","currency"),("Status","status"),("Due Date (DD-MM-YYYY)","due_date")]
         for index,(label,key) in enumerate(fields):
@@ -295,11 +305,12 @@ class InvoicesMixin(SalesInvoiceMixin):
             elif key=="branch": widget=self.branch_selector(details,variables[key],24,False)
             elif key in ("invoice_date","due_date"): widget=self.date_entry(details,variables[key],27)
             else: widget=tk.Entry(details,textvariable=variables[key],width=27)
-            widget.grid(row=grid_row,column=grid_column+1,padx=(5,14),pady=6,sticky="w")
+            widget.grid(row=grid_row,column=grid_column+1,padx=(5,14),pady=6,sticky="ew")
         self._bind_ai_account_suggestion(details, variables["description"], variables["expense_account"],
                                          row=(len(fields)+1)//2, columnspan=4, kind_variable=variables["kind"])
 
-        postings=tk.LabelFrame(window,text="Accounts and amounts",bg=LIGHT,padx=8,pady=6); postings.grid(row=1,column=0,sticky="ew",padx=12,pady=(8,0))
+        postings=tk.LabelFrame(content,text="Accounts and amounts",bg=LIGHT,padx=8,pady=6); postings.grid(row=1,column=0,sticky="ew",padx=12,pady=(8,0))
+        postings.grid_columnconfigure(1,weight=1)
         for column,title in enumerate(("Line","Account","D / C","Amount")):
             tk.Label(postings,text=title,bg=LIGHT,fg=NAVY,font=("Segoe UI",9,"bold")).grid(row=0,column=column,sticky="w",padx=6,pady=(0,4))
         sale=variables["kind"].get()=="sales"
@@ -310,29 +321,46 @@ class InvoicesMixin(SalesInvoiceMixin):
         amount_entries={}
         def account_cell(parent,variable):
             frame=tk.Frame(parent,bg=LIGHT)
-            self.account_search_box(frame,variable,16,replace_on_focus=True).pack(side="left")
-            tk.Button(frame,text="Find",command=lambda v=variable:self.open_account_lookup(v,include_groups=True),bg=NAVY,fg="white",border=0,padx=6,pady=2).pack(side="left",padx=(3,0))
+            frame.grid_columnconfigure(0,weight=1)
+            box=self.account_search_box(frame,variable,32,replace_on_focus=True)
+            box.grid(row=0,column=0,sticky="ew")
+            tk.Button(frame,text="Find",command=lambda v=variable:self.open_account_lookup(v,include_groups=True),bg=NAVY,fg="white",border=0,padx=6,pady=2).grid(row=0,column=1,padx=(3,0))
+            from desktop_common import account_label
+            full_name=tk.Label(frame,bg=LIGHT,fg=NAVY,anchor="w",justify="left",wraplength=450)
+            full_name.grid(row=1,column=0,columnspan=2,sticky="ew",pady=(2,0))
+            def show_name(*_args):full_name.config(text=account_label(self,variable.get()))
+            variable.trace_add("write",show_name)
+            frame.bind("<Configure>",lambda e:full_name.config(wraplength=max(80,e.width-8)))
+            show_name()
             return frame
         for index,(label,account_key,side_key,amount_key) in enumerate(lines,1):
             tk.Label(postings,text=label,bg=LIGHT,anchor="w").grid(row=index,column=0,sticky="w",padx=6,pady=4)
-            account_cell(postings,variables[account_key]).grid(row=index,column=1,sticky="w",padx=6,pady=4)
+            account_cell(postings,variables[account_key]).grid(row=index,column=1,sticky="ew",padx=6,pady=4)
             ttk.Combobox(postings,textvariable=variables[side_key],values=["D - Debit","C - Credit"],state="readonly",width=10).grid(row=index,column=2,sticky="w",padx=6,pady=4)
             entry=tk.Entry(postings,textvariable=variables[amount_key],width=16,justify="right",state="readonly" if amount_key=="total" else "normal")
             entry.grid(row=index,column=3,sticky="w",padx=6,pady=4); amount_entries[amount_key]=entry
         payment_row=len(lines)+1
         ttk.Separator(postings,orient="horizontal").grid(row=payment_row,column=0,columnspan=4,sticky="ew",pady=(6,6))
         tk.Label(postings,text="Payment",bg=LIGHT,anchor="w",font=("Segoe UI",9,"bold")).grid(row=payment_row+1,column=0,sticky="w",padx=6,pady=4)
-        account_cell(postings,variables["cash_account"]).grid(row=payment_row+1,column=1,sticky="w",padx=6,pady=4)
+        account_cell(postings,variables["cash_account"]).grid(row=payment_row+1,column=1,sticky="ew",padx=6,pady=4)
         method_box=ttk.Combobox(postings,textvariable=variables["payment_method"],values=["On Account (Not Cash)","Cash","Bank Transfer","Cheque","Card","Other"],state="readonly",width=20)
         method_box.grid(row=payment_row+1,column=2,sticky="w",padx=6,pady=4)
         paid_entry=tk.Entry(postings,textvariable=variables["amount_paid"],width=16,justify="right"); paid_entry.grid(row=payment_row+1,column=3,sticky="w",padx=6,pady=4)
         tk.Label(postings,text="Cash -> 531, Bank Transfer / Cheque / Card -> 512 (change the account if needed); the amount paid follows the Total.",
                  bg=LIGHT,fg="#5f6b76").grid(row=payment_row+2,column=0,columnspan=4,sticky="w",padx=6)
 
-        exchange_label=tk.Label(window,text="",bg=LIGHT,fg=NAVY,font=("Segoe UI",9,"bold"))
+        exchange_label=tk.Label(footer,text="",bg=LIGHT,fg=NAVY,font=("Segoe UI",9,"bold"))
+        difference_var=tk.StringVar()
+        difference_label=tk.Label(footer,textvariable=difference_var,bg=LIGHT,fg="#8B1E1E",font=("Segoe UI",9,"bold"),wraplength=900)
+        difference_label.pack(fill="x",padx=12,pady=(4,0))
+        def editor_message(template, **fields):
+            import arabic_ui
+            return (arabic_ui.translate(template) if arabic_ui.active() else template).format(**fields)
         import decimal as _decimal
         def number(key):
-            try: return _decimal.Decimal(str(variables[key].get() or "0").replace(",",""))
+            try:
+                value=_decimal.Decimal(str(variables[key].get() or "0").replace(",",""))
+                return value if value.is_finite() else None
             except _decimal.InvalidOperation: return None
         auto={"vat":abs((number("deductible_subtotal") or 0)*_decimal.Decimal(str(vat_rate(self)))/100-(number("vat") or 0))<_decimal.Decimal("0.02"),
               "paid":(number("amount_paid") or 0)==(number("total") or 0) and (number("total") or 0)>0,"busy":False}
@@ -341,12 +369,23 @@ class InvoicesMixin(SalesInvoiceMixin):
             auto["busy"]=True
             try:
                 deductible=number("deductible_subtotal"); non_deductible=number("non_deductible_subtotal")
-                if deductible is None or non_deductible is None: return
-                if auto["vat"]: variables["vat"].set(f'{(deductible*_decimal.Decimal(str(vat_rate(self)))/100).quantize(_decimal.Decimal("0.01"))}')
+                if deductible is None or non_deductible is None:
+                    difference_var.set(editor_message("Enter valid amounts to check the difference."));difference_label.config(fg="#8B1E1E");return
+                if auto["vat"]: variables["vat"].set(f'{(deductible*_decimal.Decimal(str(vat_rate(self)))/100).quantize(_decimal.Decimal("0.01"),rounding=ROUND_HALF_UP)}')
                 vat=number("vat")
-                if vat is None: return
-                total=deductible+non_deductible+vat; variables["total"].set(f"{total.quantize(_decimal.Decimal('0.01'))}")
-                if auto["paid"] and not variables["payment_method"].get().lower().startswith("on account"): variables["amount_paid"].set(f"{total.quantize(_decimal.Decimal('0.01'))}")
+                if vat is None:
+                    difference_var.set(editor_message("Enter valid amounts to check the difference."));difference_label.config(fg="#8B1E1E");return
+                total=number("total")
+                if total is None: return
+                difference=total-deductible-non_deductible-vat
+                if difference:
+                    template="Difference: {difference} {currency} — original total {total}; reconcile the entered amounts before saving."
+                    difference_var.set(editor_message(template,difference=f"{difference:,.2f}",
+                        currency=variables['currency'].get(),total=f"{total:,.2f}"))
+                    difference_label.config(fg="#8B1E1E")
+                else:
+                    difference_var.set(editor_message("Difference: 0.00 {currency} — amounts agree with the original total.",currency=variables['currency'].get()))
+                    difference_label.config(fg="#176b2c")
                 exchange_label.config(text=self.exchange_equivalent_text(float(total),variables["currency"].get()))
             finally: auto["busy"]=False
         def method_changed(_event=None):
@@ -375,13 +414,15 @@ class InvoicesMixin(SalesInvoiceMixin):
                 if values.get("due_date"): values["due_date"]=formatted_user_date(values["due_date"])
             except ValueError: return messagebox.showwarning("Invoices","Enter 8 date digits: DDMMYYYY",parent=window)
             try:
-                deductible=float(values["deductible_subtotal"]); non_deductible=float(values["non_deductible_subtotal"]); subtotal=deductible+non_deductible; \
-                    vat=float(values["vat"]); total=float(values["total"])
-                amount_paid=float(values["amount_paid"] or 0)
-            except ValueError:
+                deductible=number("deductible_subtotal");non_deductible=number("non_deductible_subtotal");vat=number("vat");total=number("total");amount_paid=number("amount_paid")
+                if None in (deductible,non_deductible,vat,total,amount_paid) or min(deductible,non_deductible,vat,total)<0: raise ValueError
+                subtotal=deductible+non_deductible
+            except (ValueError,ArithmeticError):
                 return messagebox.showwarning("Invoices","Deductible, Non-Deductible, VAT, and Total must be valid numbers",parent=window)
-            if abs((subtotal+vat)-total)>0.005:
-                return messagebox.showwarning("Invoices","Total must equal Before VAT plus VAT",parent=window)
+            if subtotal+vat!=total:
+                template="Difference: {difference} {currency}. Reconcile the entered amounts with the original total before saving."
+                return messagebox.showwarning("Invoices",editor_message(template,
+                    difference=f"{total-subtotal-vat:,.2f}",currency=values['currency']),parent=window)
             if amount_paid<0 or amount_paid>total:
                 return messagebox.showwarning("Invoices","Amount paid must be between zero and Total",parent=window)
             method=values.get("payment_method") or ""
@@ -397,19 +438,30 @@ class InvoicesMixin(SalesInvoiceMixin):
             except Exception as exc:
                 return messagebox.showerror("Invoices",str(exc),parent=window)
             window.destroy()
-            self.load_invoices(); self.load_dashboard(); self.load_journal(); self.load_trial()
+            if from_purchase:
+                from desktop_purchases import PurchasesMixin
+                self.load_purchases()
+                if self.purchase_form.get("id") == int(invoice_id):
+                    self.purchase_form["selected_id"] = str(invoice_id)
+                    self.edit_purchase()
+                PurchasesMixin._refresh_loaded_invoice_reports(self)
+            else:
+                self.load_invoices(); self.load_dashboard(); self.load_journal(); self.load_trial()
             paid=float(values.get("amount_paid") or 0)
             messagebox.showinfo("Invoices",
                     "Invoice updated successfully"+(f". Payment of {paid:,.2f} posted to {values.get('cash_account') or ('531' if (values.get('payment_method') or '').lower()=='cash' else '512')} (see its account statement)." if paid else ""))
 
         exchange_label.config(text=self.exchange_equivalent_text(float(row["total"] or 0),row["currency"]))
-        exchange_label.grid(row=2,column=0,pady=(6,0))
-        tk.Label(window,text="Accounts: click the number and type a replacement, or use Find. Tab moves to the next field.",
+        exchange_label.pack(pady=(4,0))
+        tk.Label(content,text="Accounts: click the number and type a replacement, or use Find. Tab moves to the next field.",
                  bg=LIGHT,fg="#5f6b76").grid(row=3,column=0,pady=(5,0))
-        buttons=tk.Frame(window,bg=LIGHT); buttons.grid(row=4,column=0,pady=16)
+        recompute()
+        buttons=tk.Frame(footer,bg=LIGHT); buttons.pack(pady=8)
         tk.Button(buttons,text="Save Update",command=save_update,bg=GOLD,fg=NAVY,font=("Segoe UI",10,"bold"),
                   border=0,padx=24,pady=8).pack(side="left",padx=5)
         tk.Button(buttons,text="Cancel",command=window.destroy,bg=NAVY,fg="white",border=0,padx=20,pady=8).pack(side="left",padx=5)
+        window.invoice_editor = {"variables": variables, "difference": difference_var, "save": save_update}
+        return window
 
     def selected_invoice_id(self):
         selected=self.invoice_tree.selection()

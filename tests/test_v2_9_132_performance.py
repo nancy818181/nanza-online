@@ -4,6 +4,7 @@ DD-MM-YYYY dates, a draft voucher that must stay out)."""
 import tests_setup  # noqa: F401
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -12,15 +13,15 @@ from database import Database
 
 
 def reference_trial_balance(db, from_date, to_date):
-    """The 2.9.131 loop: strptime and _converted_amount for every row."""
+    """Independent line-by-line sum, using posted book amounts when present."""
     from_date = datetime.strptime(from_date, "%d-%m-%Y").strftime("%Y-%m-%d"); to_date = datetime.strptime(to_date, "%d-%m-%Y").strftime("%Y-%m-%d")
     normalized = "CASE WHEN e.entry_date GLOB '??-??-????' THEN substr(e.entry_date,7,4)||'-'||substr(e.entry_date,4,2)||'-'||substr(e.entry_date,1,2) ELSE e.entry_date END"
     with db.connect() as connection:
-        raw = [dict(r) for r in connection.execute(f"""SELECT a.code,a.name_en,e.currency,e.entry_date,DSUM_EXACT(j.debit) debit,DSUM_EXACT(j.credit) credit
+        raw = [dict(r) for r in connection.execute(f"""SELECT a.code,a.name_en,e.currency,e.entry_date,j.debit,j.credit,j.amount_usd,j.amount_lbp
             FROM journal_lines j JOIN accounts a ON a.id=j.account_id JOIN journal_entries e ON e.id=j.entry_id
             LEFT JOIN invoices i ON e.source_type='invoice' AND i.id=e.source_id
             WHERE {normalized}<=? AND (e.posting_status='posted' AND (e.source_type!='invoice' OR i.status IN ('posted','cancelled')))
-            GROUP BY a.code,a.name_en,e.currency,e.entry_date ORDER BY e.currency,a.code""", (to_date,))]
+            ORDER BY j.id""", (to_date,))]
     totals = {}
     for row in raw:
         key = (row["code"], row["currency"])
@@ -29,12 +30,20 @@ def reference_trial_balance(db, from_date, to_date):
         try: date = datetime.strptime(date, "%d-%m-%Y").strftime("%Y-%m-%d")
         except ValueError: pass
         debit = Decimal(str(row["debit"] or 0)); credit = Decimal(str(row["credit"] or 0))
-        conv = lambda v, t: db._converted_amount(v, row["currency"], t, date)
-        if date < from_date:
-            item["opening"] += debit - credit; item["usd_opening"] += conv(debit, "USD") - conv(credit, "USD"); item["lbp_opening"] += conv(debit, "LBP") - conv(credit, "LBP")
-            continue
-        for f, v in (("debit", debit), ("credit", credit), ("usd_debit", conv(debit, "USD")), ("usd_credit", conv(credit, "USD")),
-                     ("lbp_debit", conv(debit, "LBP")), ("lbp_credit", conv(credit, "LBP"))): item[f] += v
+        for prefix, currency in (("", row["currency"]), ("usd_", "USD"), ("lbp_", "LBP")):
+            if prefix and row["amount_usd"] is not None and row["amount_lbp"] is not None:
+                signed = Decimal(row["amount_" + currency.lower()])
+                if credit:
+                    signed = -signed
+                dr, cr = max(signed, 0), max(-signed, 0)
+            else:
+                dr = db._converted_amount(debit, row["currency"], currency, date)
+                cr = db._converted_amount(credit, row["currency"], currency, date)
+            if date < from_date:
+                item[prefix + "opening"] += dr - cr
+            else:
+                item[prefix + "debit"] += dr
+                item[prefix + "credit"] += cr
     return totals
 
 
@@ -45,11 +54,15 @@ class PerformanceKeepsFiguresTest(unittest.TestCase):
         u = self.db.user_for_token(self.db.login("admin", "secret12345")["token"])["id"]
         self.db.save_exchange_rate({"date_from": "01-01-2026", "date_to": "30-06-2026", "from_currency": "USD", "to_currency": "LBP", "rate": "89500"}, u)
         self.db.save_exchange_rate({"date_from": "01-07-2026", "date_to": "31-12-2026", "from_currency": "USD", "to_currency": "LBP", "rate": "89750"}, u)
-        for i, (day, cur, amount) in enumerate((("05-01-2026", "USD", "100.10"), ("05-01-2026", "LBP", "8950000"), ("17-03-2026", "USD", "0.07"),
-                                                 ("01-07-2026", "LBP", "1234567.89"), ("15-08-2026", "USD", "999.99"), ("31-12-2026", "USD", "12.34"))):
-            self.db.import_invoice({"invoice_number": f"S-{i}", "kind": "sale", "invoice_date": day, "party_name": f"C{i % 2}", "currency": cur,
-                                    "subtotal": amount, "vat": str((Decimal(amount) * Decimal("0.11")).quantize(Decimal("0.01"))),
-                                    "total": str(Decimal(amount) + (Decimal(amount) * Decimal("0.11")).quantize(Decimal("0.01"))), "status": "posted"}, u)
+        # This is the exact legacy2.9.131 performance oracle. Keep its fixtures
+        # as legacy rows; the approved new-document cents policy is independently
+        # asserted in test_fx_book_cents, without changing these expected values.
+        with patch.object(self.db, '_freeze_document_equivalents'):
+            for i, (day, cur, amount) in enumerate((("05-01-2026", "USD", "100.10"), ("05-01-2026", "LBP", "8950000"), ("17-03-2026", "USD", "0.07"),
+                                                     ("01-07-2026", "LBP", "1234567.89"), ("15-08-2026", "USD", "999.99"), ("31-12-2026", "USD", "12.34"))):
+                self.db.import_invoice({"invoice_number": f"S-{i}", "kind": "sale", "invoice_date": day, "party_name": f"C{i % 2}", "currency": cur,
+                                        "subtotal": amount, "vat": str((Decimal(amount) * Decimal("0.11")).quantize(Decimal("0.01"))),
+                                        "total": str(Decimal(amount) + (Decimal(amount) * Decimal("0.11")).quantize(Decimal("0.01"))), "status": "posted"}, u)
         self.db.save_journal_voucher({"entry_date": "10-09-2026", "description": "x", "currency": "LBP"},
                                      [{"account_code": "6262", "debit": "500000"}, {"account_code": "531", "credit": "500000"}], u)
         self.db.save_journal_voucher({"entry_date": "11-09-2026", "description": "draft", "currency": "USD"},
@@ -78,6 +91,17 @@ class PerformanceKeepsFiguresTest(unittest.TestCase):
                          [(r["entry_number"], r["account_code"], r["expected"]) for r in expected])
         self.assertNotIn("draft", {r["description"] for r in ledger["items"]})
         self.assertTrue(all("line_id" not in r for r in ledger["items"]))
+
+    def test_new_rounded_rows_also_match_the_independent_line_sum(self):
+        self.db.import_invoice({'invoice_number': 'NEW-CENTS-LBP', 'kind': 'sale',
+            'invoice_date': '01-07-2026', 'party_name': 'New cents fixture', 'currency': 'LBP',
+            'subtotal': '1234567.89', 'vat': '135802.47', 'total': '1370370.36'}, 1)
+        expected = reference_trial_balance(self.db, '01-04-2026', '31-12-2026')
+        actual = self.db.trial_balance('01-04-2026', '31-12-2026')
+        self.assertEqual(len(actual), len(expected))
+        for row in actual:
+            for field, wanted in expected[row['code'], row['currency']].items():
+                self.assertEqual(Decimal(str(row[field])), wanted, (row['code'], field))
 
     def test_a_missing_rate_still_stops_the_report(self):
         with self.db.connect() as connection:
