@@ -106,7 +106,7 @@ def test_multicurrency_payment_reversal_preserves_lbp_and_usd_amounts(synthetic_
         for line in lines:
             # SQLite amounts are strings: '0' is truthy in Python. Choose the
             # nonzero numeric side so the synthetic stored credit is not zero.
-            amount = Decimal(str(line["debit"])) or Decimal(str(line["credit"]))
+            amount = abs(Decimal(str(line["debit"])) - Decimal(str(line["credit"])))
             c.execute("""UPDATE journal_lines SET line_currency='USD',amount=?,amount_lbp=?,amount_usd=?,rate_lbp='1500',rate_usd='1'
                          WHERE id=?""", (str(amount), str(amount * Decimal("1500")), str(amount), line["id"]))
     new_id = db.update_payment(payment_id, {"party_id": party["id"], "payment_date": DAY, "currency": "USD", "amount": "60.00"}, 1)
