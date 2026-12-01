@@ -440,7 +440,7 @@ class InvoicesMixin(SalesInvoiceMixin):
                 if self.purchase_form.get("id") == int(invoice_id):
                     self.purchase_form["selected_id"] = str(invoice_id)
                     self.edit_purchase()
-                PurchasesMixin._refresh_loaded_purchase_reports(self)
+                PurchasesMixin._refresh_loaded_invoice_reports(self)
             else:
                 self.load_invoices(); self.load_dashboard(); self.load_journal(); self.load_trial()
             paid=float(values.get("amount_paid") or 0)
