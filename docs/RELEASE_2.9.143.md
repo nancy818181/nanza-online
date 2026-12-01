@@ -54,3 +54,6 @@ boundary and official VAT sources. The installer workflow attaches its exact
 package hash and disposable-runner startup/upgrade results. Interactive installed
 package workflows, Windows125% scaling and accountant-reviewed month close
 remain separate acceptance evidence; build success alone does not certify them.
+Each packaged launch requires a fresh window marker. The stopped previous
+version's marker cannot satisfy the upgraded package's startup check; cleanup
+is restricted to the disposable runner directory and regression-tested.

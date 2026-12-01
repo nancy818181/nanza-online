@@ -32,6 +32,31 @@ class ReleaseCheckTest(unittest.TestCase):
         self.assertEqual(found - STAR_IMPORT_FILES, set(), "new 'from x import *' - import the names you use")
 
 
+class InstallerStartupEvidenceTest(unittest.TestCase):
+    def test_previous_launch_marker_cannot_satisfy_upgrade_startup(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from tools.check_installer_acceptance import prepare_window_marker
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'RUNNER_TEMP': folder}):
+            data = Path(folder) / 'upgrade-data'; data.mkdir()
+            marker = data / '.nanza.window'; marker.write_text('old-window')
+            self.assertEqual(prepare_window_marker(data), marker.resolve())
+            self.assertFalse(marker.exists(), 'A stopped previous package must not prove new-package startup')
+            self.assertEqual(prepare_window_marker(data), marker.resolve())
+
+    def test_marker_cleanup_refuses_any_path_outside_disposable_runner(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from tools.check_installer_acceptance import prepare_window_marker
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as other:
+            marker = Path(other) / '.nanza.window'; marker.write_text('keep')
+            with patch.dict(os.environ, {'RUNNER_TEMP': folder}), self.assertRaises(ValueError):
+                prepare_window_marker(other)
+            self.assertEqual(marker.read_text(), 'keep')
+
+
 class ErrorHandlingTest(unittest.TestCase):
     """2.9.105: errors are not hidden."""
 

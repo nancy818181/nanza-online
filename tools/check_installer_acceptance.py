@@ -23,6 +23,13 @@ def runner_path(path):
     return path
 
 
+def prepare_window_marker(data):
+    """Require fresh startup evidence after each launch, including an upgrade."""
+    marker = runner_path(Path(data) / '.nanza.window')
+    marker.unlink(missing_ok=True)
+    return marker
+
+
 def snapshot(folder):
     files = {}
     for path in sorted(folder.rglob('*.db')):
@@ -123,10 +130,10 @@ def main():
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = 0
+        marker = prepare_window_marker(data)
         process = subprocess.Popen([str(exe)], cwd=install, env=environment, startupinfo=startup)
         started = time.monotonic()
         try:
-            marker = data / '.nanza.window'
             while time.monotonic() - started < 90 and process.poll() is None:
                 if marker.is_file():
                     break
