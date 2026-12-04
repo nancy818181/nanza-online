@@ -23,20 +23,30 @@
       </form>
     </section>
     <section id="workspace" hidden>
-      <h1 data-label="report">Posted trial balance</h1>
+      <h1 data-label="workspace">Accounting workspace</h1>
+      <details id="setup" hidden>
+        <summary data-label="newCompany">New company</summary>
+        <form id="create-company">
+          <label><span data-label="name">Name</span><input name="name" required maxlength="120"></label>
+          <label><span data-label="year">Fiscal year</span><input name="year" type="number" min="2000" max="2100" required></label>
+          <button data-label="create">Create company</button>
+        </form>
+      </details>
       <form id="filters">
         <label><span data-label="company">Company</span><select id="company" required></select></label>
         <label><span data-label="year">Fiscal year</span><select id="year" required></select></label>
-        <button data-label="load">View report</button>
+        <label><span data-label="screen">Screen</span><select id="screen">
+          <option value="report" data-label="report">Posted trial balance</option>
+          <option value="accounts" data-label="accounts">Chart of accounts</option>
+          <option value="sales" data-label="sales">Sales invoices</option>
+          <option value="purchases" data-label="purchases">Purchase invoices</option>
+        </select></label>
+        <button data-label="load">Open</button>
       </form>
       <div id="report" class="table-wrap" hidden>
         <table>
-          <thead><tr>
-            <th data-label="account" scope="col">Account</th><th data-label="name" scope="col">Name</th>
-            <th data-label="currency" scope="col">Currency</th><th data-label="opening" scope="col">Opening</th>
-            <th data-label="debit" scope="col">Debit</th><th data-label="credit" scope="col">Credit</th>
-            <th data-label="closing" scope="col">Closing</th>
-          </tr></thead>
+          <caption id="table-title"></caption>
+          <thead><tr></tr></thead>
           <tbody></tbody>
         </table>
       </div>

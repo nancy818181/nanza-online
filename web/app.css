@@ -9,7 +9,7 @@ section { background: white; padding: clamp(1rem, 4vw, 2rem); border: 1px solid 
 h1 { margin-block: 0 1rem; }
 form, label { display: grid; gap: .5rem; }
 form { gap: 1rem; }
-#filters { grid-template-columns: minmax(10rem, 2fr) minmax(8rem, 1fr) auto; align-items: end; }
+#filters { grid-template-columns: minmax(10rem, 2fr) minmax(8rem, 1fr) minmax(12rem, 2fr) auto; align-items: end; }
 input, select, button { font: inherit; border-radius: .4rem; padding: .55rem .8rem; }
 input, select { width: 100%; border: 1px solid #68768b; background: white; color: inherit; }
 button { border: 1px solid transparent; background: #0a1931; color: white; cursor: pointer; }
@@ -19,5 +19,9 @@ button:disabled { opacity: .55; cursor: default; }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: .65rem; text-align: start; border-block-end: 1px solid #d5dce8; }
 th { background: #eef2f7; }
-td:nth-child(n+4) { text-align: end; font-variant-numeric: tabular-nums; }
+td.amount { text-align: end; font-variant-numeric: tabular-nums; }
 @media (max-width: 40rem) { #filters { grid-template-columns: 1fr; } }
+
+#setup { margin-block-end: 1rem; }
+#setup form { margin-block-start: .75rem; }
+caption { text-align: start; font-weight: 600; padding-block: .6rem; }

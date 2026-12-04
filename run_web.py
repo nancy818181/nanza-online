@@ -2,7 +2,7 @@
 
 import argparse
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import nanza_paths  # noqa: F401
 from server import ApiHandler, run_server
@@ -37,6 +37,8 @@ class WebHandler(ApiHandler):
                  "years": [{"year": fiscal["year"]} for fiscal in company.get("years", [])]}
                 for company in body["items"]
             ]}
+        if status == 201 and urlsplit(self.path).path == "/api/companies":
+            body = {"company": {"id": body["company"]["id"]}}
         super()._json(status, body)
 
     def _unavailable(self):
@@ -44,7 +46,8 @@ class WebHandler(ApiHandler):
         self._json(404, {"error": "Page not found"})
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path in ASSETS:
             filename, content_type = ASSETS[path]
             data = (ASSET_ROOT / filename).read_bytes()
@@ -56,24 +59,31 @@ class WebHandler(ApiHandler):
             self.wfile.write(data)
         elif path in {"/health", "/api/companies"}:
             super().do_GET()
-        elif path == "/api/trial-balance":
+        elif path in {"/api/trial-balance", "/api/accounts", "/api/invoices"}:
             company = self.headers.get("X-Company-ID")
             year = self.headers.get("X-Fiscal-Year", "")
             if not company or len(year) != 4 or not year.isascii() or not year.isdecimal() or year == "0000":
                 self.close_connection = True
                 self._json(400, {"error": "Select a company and fiscal year."})
                 return
-            self.path = path + "?" + urlencode({
-                "from_date": f"{year}-01-01",
-                "to_date": f"{year}-12-31",
-                "posting_status": "posted",
-            })
+            query = {}
+            if path == "/api/trial-balance":
+                query = {"from_date": f"{year}-01-01", "to_date": f"{year}-12-31",
+                         "posting_status": "posted"}
+            elif path == "/api/invoices":
+                kind = parse_qs(url.query).get("kind", [""])[0]
+                if kind not in {"sale", "purchase"}:
+                    self.close_connection = True
+                    self._json(400, {"error": "Select sales or purchases."})
+                    return
+                query = {"kind": kind}
+            self.path = path + "?" + urlencode(query)
             super().do_GET()
         else:
             self._unavailable()
 
     def do_POST(self):
-        if urlsplit(self.path).path in {"/api/login", "/api/logout"}:
+        if urlsplit(self.path).path in {"/api/login", "/api/logout", "/api/companies"}:
             return super().do_POST()
         self._unavailable()
 
