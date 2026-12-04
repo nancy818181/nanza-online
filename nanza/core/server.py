@@ -1899,7 +1899,7 @@ def _admin_exists(database):
 
 
 def run_server(host="127.0.0.1", port=8765, database="saber_accounting.db", admin_password=None, tls_cert=None, tls_key=None, allow_insecure_lan=False,
-               local_key=None, on_ready=None):
+               local_key=None, on_ready=None, *, handler_class=ApiHandler):
     """port=0 lets Windows choose a free port; on_ready(port) is called once requests are accepted.
     local_key: when given, every request must send it in the X-Saber-Key header (private desktop service)."""
     if bool(tls_cert)!=bool(tls_key): raise ValueError("Provide both TLS certificate and private key")
@@ -1912,16 +1912,16 @@ def run_server(host="127.0.0.1", port=8765, database="saber_accounting.db", admi
     admin_password = admin_password or secrets.token_urlsafe(32)
     db = Database(database, pooled=True)
     db.initialize_if_needed(admin_password)
-    ApiHandler.local_key = local_key
-    ApiHandler.db = db; ApiHandler.master_db=db; ApiHandler.company_manager=CompanyManager(database, pooled=True)
+    handler_class.local_key = local_key
+    handler_class.db = db; handler_class.master_db=db; handler_class.company_manager=CompanyManager(database, pooled=True)
     # Company data lives in companies/<Company Name>/<Company Name>_<year>.db (moved there once, safely).
     try:
-        for source,target in ApiHandler.company_manager.organize_files(): log.info("Company file moved: %s -> %s", source, target)
+        for source,target in handler_class.company_manager.organize_files(): log.info("Company file moved: %s -> %s", source, target)
     except Exception as exc: log.warning("Company files were not reorganised this time: %s", exc)
     try:  # 2.9.108: company files copied into the companies folder from another computer appear in the list
-        for path,name,year in ApiHandler.company_manager.discover_files(): log.info("Company file added: %s (%s %s)", path, name, year)
+        for path,name,year in handler_class.company_manager.discover_files(): log.info("Company file added: %s (%s %s)", path, name, year)
     except (OSError, ValueError) as exc: log.warning("Company folder not scanned: %s", exc)
-    server = ThreadingHTTPServer((host, port), ApiHandler)
+    server = ThreadingHTTPServer((host, port), handler_class)
     if tls_cert:
         context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version=ssl.TLSVersion.TLSv1_2
