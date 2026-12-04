@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nanza Online</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong>Nanza Online</strong>
+    <div><button id="language" type="button">العربية</button>
+    <button id="logout" type="button" data-label="logout" hidden>Sign out</button></div>
+  </header>
+  <main>
+    <section id="signin">
+      <h1 data-label="signin">Sign in</h1>
+      <form id="login">
+        <label><span data-label="username">Username</span><input name="username" autocomplete="username" required></label>
+        <label><span data-label="password">Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+        <button data-label="signin">Sign in</button>
+      </form>
+    </section>
+    <section id="workspace" hidden>
+      <h1 data-label="workspace">Accounting workspace</h1>
+      <details id="setup" hidden>
+        <summary data-label="newCompany">New company</summary>
+        <form id="create-company">
+          <label><span data-label="name">Name</span><input name="name" required maxlength="120"></label>
+          <label><span data-label="year">Fiscal year</span><input name="year" type="number" min="2000" max="2100" required></label>
+          <button data-label="create">Create company</button>
+        </form>
+      </details>
+      <form id="filters">
+        <label><span data-label="company">Company</span><select id="company" required></select></label>
+        <label><span data-label="year">Fiscal year</span><select id="year" required></select></label>
+        <label><span data-label="screen">Screen</span><select id="screen">
+          <option value="report" data-label="report">Posted trial balance</option>
+          <option value="accounts" data-label="accounts">Chart of accounts</option>
+          <option value="sales" data-label="sales">Sales invoices</option>
+          <option value="purchases" data-label="purchases">Purchase invoices</option>
+        </select></label>
+        <button data-label="load">Open</button>
+      </form>
+      <div id="report" class="table-wrap" hidden>
+        <table>
+          <caption id="table-title"></caption>
+          <thead><tr></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>
